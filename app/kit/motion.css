@@ -1,0 +1,76 @@
+/* 短时反馈，不创建空闲时循环。 */
+.overlay {
+  position: fixed; z-index: 100; inset: auto; margin: 0; padding: 0; border: 0; overflow: visible;
+  max-width: none; max-height: none; background: transparent; color: inherit; pointer-events: none;
+}
+.overlay::backdrop { background: transparent; pointer-events: none; }
+.fold-ghost { transform-origin: 12% center; }
+.fold-ghost .cover { height: 100%; }
+.paper-mirror {
+  top: 0; bottom: 0; left: 34%; width: 32%; height: auto;
+  background: linear-gradient(90deg, transparent 5%, var(--reflection) 46%, #ebf0f5b8 49%, #fff 50%, #99a5ac5c 51%, transparent 83%);
+}
+.ink-dust { width: 0; height: 0; }
+.ink-dust i {
+  position: absolute; inset: 0; width: 6px; height: 6px; background: var(--c-action); border-radius: 50%;
+}
+.ink-dust i:nth-child(3n) { background: var(--c-ink-2); width: 9px; height: 9px; border-radius: 2px; }
+.ink-dust i:nth-child(2n) { background: var(--c-ink-3); width: 4px; height: 4px; }
+.task-island {
+  display: flex; align-items: center; gap: var(--sp-2); top: calc(var(--safe-top) + var(--sp-2));
+  inset-inline: var(--safe-left) var(--safe-right); width: fit-content; margin-inline: auto;
+  min-height: 42px; max-width: calc(100% - var(--safe-left) - var(--safe-right) - var(--sp-6));
+  padding: 9px var(--sp-4); border-radius: var(--pill); background: #1a1d20; color: #f7f8fa;
+  font-size: var(--fs-s); font-weight: 550; box-shadow: var(--lift-shadow);
+  animation: island-in .38s var(--ease);
+}
+.task-island i { display: grid; place-items: center; color: #dfe3e6; }
+.task-island i svg { width: 19px; height: 19px; }
+.task-island span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-island b { font-variant-numeric: tabular-nums; color: #dfe3e6; }
+.task-island b:empty { display: none; }
+.task-island[data-state="failed"] i { color: #ffb6b2; }
+.task-island[data-state="done"] i { color: #cbded9; }
+#notice {
+  position: fixed; z-index: 30; left: 50%; bottom: calc(98px + var(--safe-bottom)); width: max-content; max-width: 90%;
+  padding: var(--sp-3) var(--sp-4); border-radius: var(--r-l); background: #1e2023;
+  box-shadow: var(--lift-shadow); color: #f7f8fb; font-size: var(--fs-s); overflow-wrap: anywhere;
+  transform: translate(-50%, var(--sp-1)); opacity: 0; pointer-events: none;
+  transition: opacity .18s, transform .22s var(--ease);
+}
+#notice.visible { opacity: 1; transform: translate(-50%, 0); }
+#notice.with-action { display: flex; align-items: center; gap: var(--sp-3); pointer-events: auto; padding-block: var(--sp-1); }
+.notice-action { min-height: var(--tap); flex-shrink: 0; padding: 0 var(--sp-2); color: #f4f5f6; font: inherit; font-weight: 700; }
+.save-status {
+  position: fixed; z-index: 80; right: calc(var(--sp-3) + var(--safe-right)); bottom: calc(86px + var(--safe-bottom));
+  min-height: var(--tap); padding: var(--sp-2) var(--sp-4); border: 1px solid var(--c-edge); border-radius: var(--r-l);
+  background: var(--c-surface); color: var(--c-ink-2); font-size: var(--fs-s); box-shadow: var(--lift-shadow);
+}
+.save-status[data-failed="true"] { border-color: currentColor; color: var(--c-danger); }
+body:has(dialog[open]) :is(.shelf-dock, .reader-top, .batch-footer) { backdrop-filter: none; }
+
+:root[data-motion="auto"] .form-field:focus-within::after,
+:root[data-motion="auto"] .search-input:focus-within::after,
+:root[data-motion="auto"] .steps .selected::after {
+  content: ''; position: absolute; inset: -1px; padding: 1.5px; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(115deg, transparent 23%, #899aa7 38%, var(--glint) 50%, #798792 62%, transparent 77%) 130% 0 / 450% 100%;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude; animation: glint .55s var(--ease) both;
+}
+.steps .selected { position: relative; }
+.page-forward > .topbar:not(.reader-top), .page-forward > .chapter-toolbar, .page-forward > .layout-header { animation: enter .28s var(--ease); }
+.page-back > .topbar, .page-back > .chapter-toolbar { animation: leave .25s var(--ease); }
+.page-in > .page-body > :is(.resume, .theme-presets), .page-fade > .topbar { animation: appear .22s var(--ease); }
+.items-in > :nth-child(-n + 9) { animation: appear .22s var(--ease); }
+.welcome .folio { animation: lift .42s var(--ease); }
+@keyframes island-in {
+  from { clip-path: inset(0 39% round 40px); transform: translateY(-8px) scaleY(.78); opacity: 0; }
+  65% { clip-path: inset(0 0 round 40px); transform: scale(1.024, 1.03); opacity: 1; }
+  to { clip-path: inset(0 0 round 40px); transform: none; }
+}
+@keyframes glint { from { background-position-x: 130%; opacity: 0; } 28% { opacity: 1; } to { background-position-x: -20%; opacity: 0; } }
+@keyframes enter { from { translate: 18px 0; opacity: .2; } }
+@keyframes leave { from { translate: -16px 0; opacity: .2; } }
+@keyframes appear { from { opacity: .3; translate: 0 6px; } }
+@keyframes lift { from { opacity: .28; translate: 0 15px; scale: .968; } }
+@keyframes bar-up { from { translate: 0 40px; opacity: .32; } }

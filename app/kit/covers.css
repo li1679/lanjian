@@ -1,0 +1,108 @@
+/* 小开本，压痕和纸边只跟随书封，页面本身没有背景图。 */
+.cover {
+  position: relative; display: flex; flex-direction: column; align-items: center; flex-shrink: 0;
+  width: 100%; min-width: 0; aspect-ratio: 18 / 25; overflow: hidden; container-type: inline-size;
+  border-radius: 2px 4px 4px 2px; isolation: isolate;
+  background: var(--cover-bg, var(--c-surface)); color: var(--cover-ink, var(--c-ink));
+  box-shadow: var(--cover-shadow); transition: scale .25s var(--spring), box-shadow .24s;
+}
+.print { background-image: var(--print); background-size: 100% 100%; }
+.cover:not(.folder-cover)::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  background: linear-gradient(90deg, #0002, #fff4 1.65%, #0001 3.2%, #0002 5%, #fff2 6.1%, transparent 7%),
+    linear-gradient(120deg, #ffffff14, transparent 34%, #00000005);
+  box-shadow: inset 0 0 0 .5px rgb(10 14 18 / .09), inset -1px 0 #ffffff52;
+}
+.cover-label {
+  display: block; align-self: stretch; height: 43%; margin: 15% 10% 0 14%; text-align: center; overflow: hidden;
+  font: 500 clamp(12px, 14.5cqw, 21px)/1.48 var(--font-serif); letter-spacing: .06em;
+}
+.cover strong {
+  display: block; font-weight: inherit; white-space: nowrap;
+}
+.cover strong > span { display: block; }
+.cover small {
+  position: absolute; top: 31%; left: 12%; width: 78%; color: inherit; font-size: clamp(10px, 8.5cqi, 13px);
+  opacity: .8; text-align: center; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+.cover.long-title .cover-label {
+  margin: 13% 7% 0 11%; font-size: min(13cqw, 18px);
+  line-height: 1.42; letter-spacing: .015em;
+}
+.cover.long-title small, .cover small:empty { display: none; }
+.cover-art-0:not(.long-title) .cover-label, .cover-art-6:not(.long-title) .cover-label {
+  writing-mode: vertical-rl; align-self: flex-end; margin: 13% 11% 0 0; height: 75%; text-align: left;
+  font-size: clamp(12px, 14.7cqw, 20px); letter-spacing: .07em; white-space: nowrap;
+}
+.cover-art-0 small, .cover-art-6 small { display: none; }
+.cover-art-2 .cover-label, .cover-art-5 .cover-label { text-align: left; }
+.cover-art-2 small, .cover-art-5 small { left: 14%; text-align: left; }
+.cover.has-image { padding: 0; }
+.cover img { width: 100%; height: 100%; object-fit: cover; }
+.list .cover { width: 54px; height: 75px; }
+.book-feature .cover { width: clamp(105px, 34vw, 162px); }
+/* 列表、续读与超长书名只留一个可见标题。书墙中的管理按钮也不压住题签。 */
+:is(.list, .book-feature, .books.managing) .print :is(.cover-label, small),
+.books .print.extended .cover-label { display: none; }
+:is(.list, .book-feature) .print::before, .books .print.extended::before {
+  content: ''; width: 25%; aspect-ratio: 83 / 75; margin: 23% 0 0 6%;
+  background: currentColor; mask: url('/brand/mark.svg') center / contain no-repeat;
+}
+.books.list .print::before { width: 30%; }
+
+.book:active .cover, .folder-open:active .cover, .resume:active .cover { scale: .973; }
+.book:focus-visible .cover, .book.selected-book .cover { outline: 2px solid var(--c-action); outline-offset: 2px; }
+@media (hover: hover) {
+  .book:hover .cover, .folder-open:hover .cover { box-shadow: var(--lift-shadow); scale: 1.015; }
+}
+
+.folder-cover {
+  justify-content: center; overflow: visible; background: none; box-shadow: none;
+}
+.paper-stack { position: absolute; inset: 6% 4% 3%; }
+.paper-stack > i {
+  position: absolute; inset: 0; border: .5px solid var(--c-edge); border-radius: 3px;
+  background: var(--c-surface); box-shadow: var(--soft-shadow);
+}
+.paper-stack > i:first-child { transform: rotate(-6deg) translate(-2%, -2%); }
+.paper-stack > i:nth-child(2) { transform: rotate(4deg) translate(3%, -1%); background: var(--c-recess); }
+.paper-stack > i:last-child { transform: translateY(2%); }
+.folder-cover > span { position: relative; display: grid; place-items: center; color: var(--c-ink-2); }
+.folder-cover svg { width: 27px; height: 27px; }
+.list .folder-cover svg { width: 20px; height: 20px; }
+
+.cover-picker {
+  display: flex; flex-direction: column; align-items: center; gap: var(--sp-3); padding: 0;
+  margin: var(--sp-3) auto var(--sp-5); color: var(--c-action); font-size: var(--fs-s);
+}
+.cover-picker .cover { width: 112px; height: 156px; }
+.cover-picker .cover.has-image { padding: 0; }
+
+.cover-picker > span { color: var(--c-ink-2); padding-block: var(--sp-1); }
+.cover-picker:hover, .cover-picker:active { background: none; }
+.cover-picker + h2 { text-align: center; margin-bottom: var(--sp-3); overflow-wrap: anywhere; }
+.cover-picker + h2 + p { text-align: center; margin-bottom: var(--sp-4); }
+.book-selection {
+  position: absolute; top: var(--sp-2); left: var(--sp-2); z-index: 2; display: grid; place-items: center;
+  width: 26px; height: 26px; border-radius: var(--r-s); color: var(--c-action); background: var(--c-surface);
+  pointer-events: none; box-shadow: var(--soft-shadow);
+}
+.drag-handle {
+  position: absolute; top: var(--sp-1); right: var(--sp-1); z-index: 2; display: grid; place-items: center;
+  width: 36px; height: 36px; border-radius: var(--r-s); color: var(--c-ink); background: var(--sheet-base);
+  cursor: grab; touch-action: none;
+}
+.drag-ghost { opacity: .35; }
+.list.managing .book-selection { top: 50%; left: 0; translate: 0 -50%; }
+.list.managing .book, .list.managing .folder-open { padding-left: 38px; padding-right: 44px; }
+.list.managing .drag-handle { top: 50%; translate: 0 -50%; background: none; }
+.list.managing .folder-item > .icon { right: 40px; }
+@container (max-width: 78px) {
+  .cover .cover-label { font-size: 14cqw; }
+  .cover small { display: none; }
+}
+@media (max-height: 480px) {
+  .cover-picker { flex-direction: row; justify-content: center; }
+  .cover-picker .cover { width: 72px; height: 96px; }
+  .cover-picker .cover small { display: none; }
+}

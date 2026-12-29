@@ -2,15 +2,24 @@ import { editorText } from './dom-text';
 import type { Anchor, SelectionPosition } from '../../data/schema';
 
 function offsetRange(element: HTMLElement, start: number, end = start): Range {
+  if (element.firstChild === element.lastChild && element.firstChild?.nodeType === Node.TEXT_NODE) {
+    const node = element.firstChild as Text;
+    const range = document.createRange();
+    range.setStart(node, Math.max(0, Math.min(node.length, start)));
+    range.setEnd(node, Math.max(0, Math.min(node.length, end)));
+    return range;
+  }
   const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-  const nodes: Text[] = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+  let position = 0;
+  let node = walker.nextNode() as Text | null;
   const point = (offset: number): [Node, number] => {
-    for (const node of nodes) {
-      if (offset <= node.length) return [node, Math.max(0, offset)];
-      offset -= node.length;
+    while (node && offset > position + node.length) {
+      const next = walker.nextNode() as Text | null;
+      if (!next) return [node, node.length];
+      position += node.length;
+      node = next;
     }
-    return nodes.length ? [nodes[nodes.length - 1], nodes[nodes.length - 1].length] : [element, 0];
+    return node ? [node, Math.max(0, offset - position)] : [element, 0];
   };
   const range = document.createRange();
   range.setStart(...point(start));
@@ -19,17 +28,36 @@ function offsetRange(element: HTMLElement, start: number, end = start): Range {
 }
 
 export function captureAnchor(element: HTMLElement, scroll: HTMLElement): Anchor {
-  const text = element.textContent || '';
-  const target = scroll.getBoundingClientRect().top + 12;
+  const scrollY = scroll.getBoundingClientRect().top;
+  const target = scrollY + 12;
+  // Limit binary search to the first visible typesetting run. The saved
+  // offset and context remain relative to the complete chapter.
+  let scope = element, base = 0;
+  if (element.firstChild instanceof HTMLElement && element.firstChild.classList.contains('text-run') &&
+      element.children.length === element.childNodes.length) {
+    const runs = element.children;
+    let left = 0, right = runs.length - 1;
+    while (left < right) {
+      const mid = (left + right) >>> 1;
+      if (runs[mid].getBoundingClientRect().bottom < target) left = mid + 1;
+      else right = mid;
+    }
+    scope = runs[left] as HTMLElement;
+    const range = document.createRange();
+    range.setStart(element, 0);
+    range.setEndBefore(scope);
+    base = range.toString().length;
+  }
+  const text = scope.textContent || '';
   // Reader bodies are plain text; binary search locates the first visible line.
   let low = 0, high = text.length;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
-    const rect = offsetRange(element, mid, Math.min(mid + 1, text.length)).getBoundingClientRect();
+    const rect = offsetRange(scope, mid, Math.min(mid + 1, text.length)).getBoundingClientRect();
     if (rect.bottom < target) low = mid + 1; else high = mid;
   }
-  const rect = offsetRange(element, low, Math.min(low + 1, text.length)).getBoundingClientRect();
-  return { offset: low, context: text.slice(low, low + 40), y: rect.top - scroll.getBoundingClientRect().top };
+  const rect = offsetRange(scope, low, Math.min(low + 1, text.length)).getBoundingClientRect();
+  return { offset: base + low, context: text.slice(low, low + 40), y: rect.top - scrollY };
 }
 
 export function restoreAnchor(element: HTMLElement, scroll: HTMLElement, anchor: Anchor): boolean {
@@ -54,13 +82,15 @@ export function captureSelection(element: HTMLElement, field: SelectionPosition[
     const prefix = document.createRange();
     prefix.selectNodeContents(element);
     prefix.setEnd(node, offset);
+    if (!element.querySelector('div,p,br')) return prefix.toString().length;
     const holder = document.createElement('div');
     holder.append(prefix.cloneContents());
     return editorText(holder).length;
   };
+  const start = lengthTo(range.startContainer, range.startOffset);
   return {
-    start: lengthTo(range.startContainer, range.startOffset),
-    end: lengthTo(range.endContainer, range.endOffset),
+    start,
+    end: range.collapsed ? start : lengthTo(range.endContainer, range.endOffset),
     backward: selection.anchorNode === range.endContainer && selection.anchorOffset === range.endOffset,
     field,
   };

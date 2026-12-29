@@ -1,10 +1,10 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.localediting.app',
-  appName: '墨页',
+  appId: 'com.lanjian.reader',
+  appName: '澜笺',
   webDir: 'dist',
-  // MoyeNative 统一处理透明系统栏和安全区，避免旧 WebView 的原生留白。
+  // LanjianNative 统一处理透明系统栏和安全区，避免旧 WebView 的原生留白。
   plugins: { SystemBars: { insetsHandling: 'disable', style: 'LIGHT' } },
   server: {
     androidScheme: 'https'

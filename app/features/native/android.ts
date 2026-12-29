@@ -40,7 +40,7 @@ export async function installNativeHandlers(ctx: Ctx): Promise<void> {
   });
   await App.addListener('appStateChange', async ({ isActive }) => {
     if (isActive) return;
-    ctx.reader.session()?.save();
+    // The visibility listener captures the reader or editor anchor once.
     document.dispatchEvent(new Event('visibilitychange'));
     try { await saveNow(state); }
     catch (error) { console.error('后台保存未完成', error); }

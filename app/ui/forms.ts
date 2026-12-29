@@ -1,5 +1,5 @@
 import { $, esc } from '../core/dom';
-import { cover, confirmSheetHtml } from '../kit/ui';
+import { cover, coverTitle, confirmSheetHtml } from '../kit/ui';
 import { needBook, nextLibraryOrder } from '../core/library';
 import { compressCover } from '../features/covers';
 import type { Ctx } from '../core/context';
@@ -15,22 +15,44 @@ type Forms = {
 
 export function createForms(ctx: Ctx): Forms {
   const state = ctx.state;
-  // 正在编辑的书籍表单所选的封面；提交时随表单一起写入。
-  let formImage: string | undefined;
-
   function bookForm(edit = false) {
-    const b = edit ? needBook(state) : { name: "", author: "", description: "", image: undefined };
-    formImage = b.image || undefined;
+    const b = edit ? needBook(state) : { id: Date.now(), name: '', author: '', description: '', image: undefined };
     ctx.openSheet(
-      edit ? "修改书籍信息" : "新建书籍",
-      `<form id="book-form" data-edit="${edit}"><button class="cover-picker" type="button" data-action="choose-cover">${cover({ ...b, name: b.name || "书名" })}<span>选择封面</span></button><input type="file" id="cover-file" accept="image/*" hidden><label class="form-field"><span>书名</span><input id="book-name" required maxlength="40" placeholder="点击输入书名（必填）" value="${esc(b.name)}"></label><label class="form-field"><span>作者</span><input id="book-author" maxlength="40" placeholder="点击输入作者名（可选）" value="${esc(b.author)}"></label><label class="form-field"><span>简介</span><textarea id="book-description" maxlength="600" placeholder="点击输入简介（可选）">${esc(b.description || "")}</textarea></label><div class="error" id="form-error"></div><button class="primary" type="submit">${edit ? "完成" : "创建"}</button></form>`,
+      edit ? '修改书籍信息' : '新建书籍',
+      `<form id="book-form" data-edit="${edit}" data-id="${b.id}">
+        <div class="book-fields">
+          <button class="cover-picker" type="button" aria-label="选择封面" data-action="choose-cover">
+            ${cover({ id: b.id, name: b.name, author: b.author, image: b.image })}
+            <span>选择封面</span>
+          </button>
+          <input type="file" id="cover-file" accept="image/*" aria-label="选择封面图片" hidden>
+          <label class="form-field"><span>书名</span>
+            <input id="book-name" required maxlength="40" value="${esc(b.name)}">
+          </label>
+          <label class="form-field"><span>作者</span>
+            <input id="book-author" maxlength="40" value="${esc(b.author)}">
+          </label>
+        </div>
+        <button type="button" class="text-action" id="reset-cover" ${b.image ? '' : 'hidden'}>使用默认封面</button>
+        <label class="form-field"><span>简介</span>
+          <textarea id="book-description" maxlength="600">${esc(b.description || '')}</textarea>
+        </label>
+        <div class="error" id="form-error" role="alert"></div>
+        <button class="primary" type="submit">${edit ? '完成' : '创建'}</button>
+      </form>`,
     );
+    $('#reset-cover').onclick = () => {
+      const name = $<HTMLInputElement>('#book-name').value.trim();
+      const author = $<HTMLInputElement>('#book-author').value.trim();
+      $('.cover-picker').innerHTML = cover({ id: b.id, name, author }) + '<span>选择封面</span>';
+      $('#reset-cover').hidden = true;
+    };
   }
 
   function inputForm(title: string, label: string, action: string, value = "") {
     ctx.openSheet(
       title,
-      `<form id="simple-form" data-kind="${action}"><label class="form-field"><span>${label}</span><input id="simple-value" required maxlength="80" value="${esc(value)}" placeholder="${label}" autofocus></label><button class="primary">确定</button></form>`,
+      `<form id="simple-form" data-kind="${action}"><label class="form-field"><span>${label}</span><input id="simple-value" required maxlength="80" value="${esc(value)}" autofocus></label><button class="primary">${action === 'group' ? '创建' : '保存'}</button></form>`,
     );
     $<HTMLInputElement>('#simple-value').focus();
   }
@@ -46,29 +68,43 @@ export function createForms(ctx: Ctx): Forms {
       const el = e.target;
       const file = el.files?.[0];
       if (el.id !== "cover-file" || !file) return;
-      if (!file.type.startsWith("image/")) {
-        ctx.toast("请选择图片文件");
+      const error = $('#form-error');
+      error.textContent = '';
+      el.value = '';
+      if (!file.type.startsWith('image/')) {
+        error.textContent = '请选择图片文件';
         return;
       }
       const submit = $<HTMLButtonElement>('#book-form button[type="submit"]');
-      submit.disabled = true;   // 压缩期间提交按钮是禁用的
+      const picker = $<HTMLButtonElement>('.cover-picker');
+      const reset = $<HTMLButtonElement>('#reset-cover');
+      submit.disabled = picker.disabled = reset.disabled = true;
       try {
-        formImage = await compressCover(file);
-        $(".cover-picker .cover").classList.add("has-image");
-        $(".cover-picker .cover").innerHTML = `<img src="${formImage}" alt="封面预览">`;
+        const image = await compressCover(file);
+        if (!picker.isConnected) return;
+        picker.innerHTML = `<div class="cover has-image"><img src="${esc(image)}" alt="封面预览"></div><span>选择封面</span>`;
+        reset.hidden = false;
       } catch {
-        ctx.toast("无法读取这张图片，请换一张");
+        error.textContent = '无法读取这张图片，请换一张';
       } finally {
-        submit.disabled = false;
+        submit.disabled = picker.disabled = reset.disabled = false;
       }
     });
-    document.addEventListener("input", (e) => {
-      if (!(e.target instanceof HTMLInputElement) || !['book-name', 'book-author'].includes(e.target.id) || formImage) return;
-      const picker = document.querySelector<HTMLButtonElement>('.cover-picker');
-      if (!picker) return;
-      const name = document.querySelector<HTMLInputElement>('#book-name')?.value.trim() || '书名';
-      const author = document.querySelector<HTMLInputElement>('#book-author')?.value.trim() || '';
-      picker.innerHTML = `${cover({ name, author })}<span>选择封面</span>`;
+    document.addEventListener('input', (e) => {
+      if (!(e.target instanceof HTMLInputElement)) return;
+      if (e.target.id === 'book-name') {
+        const title = ctx.sheet.querySelector('.cover-picker strong');
+        if (title) {
+          const { size, lines } = coverTitle(e.target.value.trim());
+          const print = title.closest('.print');
+          print?.classList.toggle('long-title', !!size);
+          print?.classList.toggle('extended', size.includes('extended'));
+          title.innerHTML = lines;
+        }
+      } else if (e.target.id === 'book-author') {
+        const author = ctx.sheet.querySelector('.cover-picker small');
+        if (author) author.textContent = e.target.value.trim();
+      }
     });
     document.addEventListener("submit", (e) => {
       e.preventDefault();
@@ -84,14 +120,14 @@ export function createForms(ctx: Ctx): Forms {
           name,
           author: $<HTMLInputElement>("#book-author").value.trim(),
           description: $<HTMLTextAreaElement>("#book-description").value.trim(),
-          image: formImage,
+          image: f.querySelector<HTMLImageElement>('.cover-picker img')?.getAttribute('src') ?? undefined,
         };
         if (f.dataset.edit === "true") {
           Object.assign(needBook(state), values);
         } else {
           const created = {
             ...values,
-            id: Date.now(),
+            id: Number(f.dataset.id),
             group: state.folder,
             libraryOrder: nextLibraryOrder(state, state.folder),
             chapters: [],

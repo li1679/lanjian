@@ -1,21 +1,29 @@
 import { $, $maybe } from '../core/dom';
 import { captureAnchor, restoreAnchor } from './editor/positions';
 import { isNative, syncNativeTheme } from './native/native';
-import { isDarkPaper } from '../kit/contrast';
+import { contrastRatio, isDarkPaper } from '../kit/contrast';
+import { mirrorPaper } from '../kit/motion';
 import { icon } from '../kit/ui';
 import type { Ctx } from '../core/context';
 import type { Prefs } from '../data/schema';
 
 export function applyTheme(theme: Prefs): void {
   const root = document.documentElement;
+  const motion = theme.motion ?? 'auto', glass = theme.glass ?? 'auto';
+  if (root.dataset.motion !== motion) root.dataset.motion = motion;
+  if (root.dataset.glass !== glass) root.dataset.glass = glass;
+  mirrorPaper(root.style.getPropertyValue('--theme-paper'), theme.paper);
   root.style.setProperty('--theme-paper', theme.paper);
   root.style.setProperty('--theme-ink', theme.color);
   root.style.setProperty('--paper', theme.paper);
   root.style.setProperty('--text', theme.color);
   const dark = isDarkPaper(theme.paper);
-  root.style.colorScheme = dark ? 'dark' : 'light';
+  const tone = dark ? 'dark' : 'light';
+  if (root.dataset.tone !== tone) root.dataset.tone = tone;
+  root.toggleAttribute('data-low-contrast', contrastRatio(theme.paper, theme.color) < 4.5);
+  root.style.colorScheme = root.dataset.tone;
   const themeMeta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (themeMeta) themeMeta.content = theme.paper;
+  if (themeMeta && themeMeta.content !== theme.paper) themeMeta.content = theme.paper;
   syncNativeTheme(theme.paper, dark);
 }
 
@@ -33,18 +41,24 @@ export function applyAppearance(ctx: Ctx): void {
     '--body-weight': state.page !== 'reader' && state.prefs.bold ? '600' : '400',
     ...(state.page === 'reader' ? { '--reader-font': p.fontFamily === '宋体' ? 'var(--font-serif)' : p.fontFamily === '黑体' ? 'var(--font-sans-cjk)' : 'inherit' } : {}),
   };
-  const changed = Object.entries(typography).some(([key, value]) => r.style.getPropertyValue(key) !== value)
-    || (state.page === 'editor' && root.style.getPropertyValue('--body-font') !== bodyFont);
+  if (state.page === 'home') {
+    applyTheme(state.prefs);
+    return;
+  }
+  const changes = Object.entries(typography).filter(([key, value]) => r.style.getPropertyValue(key) !== value);
+  const changed = changes.length > 0 || (state.page === 'editor' && root.style.getPropertyValue('--body-font') !== bodyFont);
   const session = ctx.reader.session();
   const readingAnchor = changed ? session?.capture() : null;
   const scroll = $('.editor-scroll');
   const oldBody = $maybe('.editor:not(.reader) .manuscript');
-  const editingAnchor = changed && oldBody && scroll && oldBody.firstChild?.nodeType === Node.TEXT_NODE ? captureAnchor(oldBody, scroll) : null;
+  const editingAnchor = changed && oldBody && scroll && oldBody.firstChild && !oldBody.querySelector('div,p,br') ? captureAnchor(oldBody, scroll) : null;
   const theme = state.prefs;
-  applyTheme(theme);
-  const nightButton = $maybe('[data-action="night"]');
-  if (nightButton) nightButton.innerHTML = isDarkPaper(theme.paper) ? `${icon('sun')}日间` : `${icon('moon')}夜间`;
-  for (const [key, value] of Object.entries(typography)) r.style.setProperty(key, value);
+  if (root.style.getPropertyValue('--theme-paper') !== theme.paper || root.style.getPropertyValue('--theme-ink') !== theme.color) {
+    applyTheme(theme);
+    const nightButton = $maybe('[data-action="night"]');
+    if (nightButton) nightButton.innerHTML = isDarkPaper(theme.paper) ? `${icon('sun')}日间` : `${icon('moon')}夜间`;
+  }
+  for (const [key, value] of changes) r.style.setProperty(key, value);
   r.style.setProperty('--paper', theme.paper);
   r.style.setProperty('--text', theme.color);
   root.style.setProperty('--body-font', bodyFont);

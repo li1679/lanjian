@@ -1,9 +1,10 @@
+import { day, night } from '../kit/palette';
 import { $, esc } from '../core/dom';
 import { icon, ib } from '../kit/ui';
 import { mountReader } from '../features/reader/continuous';
 import { applyAppearance } from '../features/appearance';
-import { displayBody } from '../features/reader/display';
-import { MoyeNative, isNative, syncReader } from '../features/native/native';
+import { displayBody, clearDisplay } from '../features/reader/display';
+import { LanjianNative, isNative, syncReader } from '../features/native/native';
 import { isDarkPaper } from '../kit/contrast';
 import { needBook } from '../core/library';
 import type { ActionHandler, Ctx, PageModule, ReaderSession } from '../core/context';
@@ -39,7 +40,7 @@ export function createReaderPage(ctx: Ctx): ReaderModule {
     const updateBattery = async () => {
       if (!isNative || !state.readPrefs.immersive) return;
       try {
-        const value = await MoyeNative.getBattery();
+        const value = await LanjianNative.getBattery();
         if (!state.readPrefs.immersive || !battery.isConnected) return;
         battery.textContent = `电量 ${value.level}%${value.charging ? ' · 充电中' : ''}`;
         battery.hidden = false;
@@ -76,27 +77,45 @@ export function createReaderPage(ctx: Ctx): ReaderModule {
     ctx.dispose();
     const c = ctx.chapter();
     if (!c) {
-      ctx.app.innerHTML = `<main class="app-shell editor reader"><header class="topbar">${ib("chevron-left", "返回阅读书架", "home")}<div class="title">${esc(ctx.book()?.name)}</div></header><div class="empty">暂无章节</div></main>`;
+      ctx.app.innerHTML = `<main class="app-shell editor reader">
+        <header class="topbar">${ib("chevron-left", "返回阅读书架", "home")}<div class="title">${esc(ctx.book()?.name)}</div></header>
+        <div class="chapter-start"><button class="new-chapter" data-action="start-chapter">${icon('plus')}新建章节</button></div>
+      </main>`;
       return;
     }
     const b = needBook(state);
-    ctx.app.innerHTML = `<main class="app-shell editor reader ${state.readerControls ? "controls" : ""}"><header class="topbar reader-top">${ib("chevron-left", "返回阅读书架", "home")}<div class="title"><small>${esc(b.name)}</small></div>${ib("search", "本书搜索", "book-search")}</header><section class="editor-scroll" data-reader="true"></section><div class="reader-progress"><button class="chapter-step" data-action="reader-step:-1" ${state.chapter === 0 ? "disabled" : ""}>${icon("chevron-left")}<span>上一章</span></button><input aria-label="本章阅读进度" type="range" min="0" max="100" value="0"><button class="chapter-step" data-action="reader-step:1" ${state.chapter === b.chapters.length - 1 ? "disabled" : ""}><span>下一章</span>${icon("chevron-right")}</button></div><div class="reader-footer"><span>${esc(c.name)}</span><span class="reader-footer-meta"><span class="reader-status" hidden><span id="reader-time"></span><span id="reader-battery" hidden></span></span><span><span id="chapter-position">${state.chapter + 1}/${b.chapters.length}</span> · <span id="progress-value">0%</span></span></span></div><footer class="editor-bottom reader-bottom"><button data-action="directory">${icon("list-ordered")}目录</button><button data-action="night">${nightLabel()}</button><button data-action="reader-settings">${icon("settings-2")}设置</button><button data-action="chapter-search">${icon("search")}搜索</button></footer></main>`;
+    ctx.app.innerHTML = `<main class="app-shell editor reader ${state.readerControls ? "controls" : ""}"><header class="topbar reader-top">${ib("chevron-left", "返回阅读书架", "home")}<div class="title"><small>${esc(b.name)}</small></div>${ib("search", "本书搜索", "book-search")}</header><section class="editor-scroll" data-reader="true"></section><div class="reader-progress"><button class="chapter-step" aria-label="上一章" data-action="reader-step:-1" ${state.chapter === 0 ? "disabled" : ""}>${icon("chevron-left")}</button><input aria-label="本章阅读进度" type="range" min="0" max="100" value="0"><button class="chapter-step" aria-label="下一章" data-action="reader-step:1" ${state.chapter === b.chapters.length - 1 ? "disabled" : ""}>${icon("chevron-right")}</button></div><div class="reader-footer"><span>${esc(c.name)}</span><span class="reader-footer-meta"><span class="reader-status" hidden><span id="reader-time"></span><span id="reader-battery" hidden></span></span><span><span id="chapter-position">${state.chapter + 1}/${b.chapters.length}</span> · <span id="progress-value">0%</span></span></span></div><footer class="editor-bottom reader-bottom"><button data-action="directory">${icon("list-ordered")}目录</button><button data-action="night">${nightLabel()}</button><button data-action="reader-settings">${icon("settings-2")}设置</button><button data-action="chapter-search">${icon("search")}搜索</button></footer></main>`;
     applyAppearance(ctx);
     const scroll = $(".editor-scroll");
+    const percentLabel = $('#progress-value');
+    const positionLabel = $('#chapter-position');
+    const slider = $<HTMLInputElement>('.reader-progress input');
+    const title = $('.reader-footer span');
+    const previous = $<HTMLButtonElement>('[data-action="reader-step:-1"]');
+    const next = $<HTMLButtonElement>('[data-action="reader-step:1"]');
+    let shownChapter = -1, shownProgress = -1, persistedAt = 0;
     readerSession = mountReader(scroll, b.chapters, state.chapter, state.reading[b.id], (position, progress) => {
-      state.chapter = position.chapter;
-      state.reading[b.id] = { ...position, percent: progress, at: Date.now() };
-      $('#progress-value').textContent = progress + '%';
-      $('#chapter-position').textContent = `${position.chapter + 1}/${b.chapters.length}`;
-      $<HTMLInputElement>('.reader-progress input').value = String(progress);
-      $('.reader-footer span').textContent = b.chapters[position.chapter].name;
-      $<HTMLButtonElement>('[data-action="reader-step:-1"]').disabled = position.chapter === 0;
-      $<HTMLButtonElement>('[data-action="reader-step:1"]').disabled = position.chapter === b.chapters.length - 1;
+      if (position.anchor || shownChapter !== position.chapter || performance.now() - persistedAt >= 1000) {
+        persistedAt = performance.now();
+        state.reading[b.id] = { ...position, percent: progress, at: Date.now() };
+      }
+      if (shownChapter !== position.chapter) {
+        shownChapter = state.chapter = position.chapter;
+        positionLabel.textContent = `${shownChapter + 1}/${b.chapters.length}`;
+        title.textContent = b.chapters[shownChapter].name;
+        previous.disabled = shownChapter === 0;
+        next.disabled = shownChapter === b.chapters.length - 1;
+      }
+      if (shownProgress !== progress) {
+        shownProgress = progress;
+        percentLabel.textContent = progress + '%';
+        slider.value = String(progress);
+      }
     }, ctx.toast, chapter => displayBody(chapter, state.readPrefs.tidy));
     ctx.onDispose(() => { readerSession?.destroy(); readerSession = null; });
     ctx.onDispose(stopImmersiveFooter);
+    ctx.onDispose(clearDisplay);
     syncImmersiveFooter();
-    applyAppearance(ctx);
   }
 
   function isReadingTap(event: MouseEvent): boolean {
@@ -155,11 +174,15 @@ export function createReaderPage(ctx: Ctx): ReaderModule {
   }
 
   const actions: Record<string, ActionHandler> = {
+    'start-chapter'() {
+      state.tab = 'edit';
+      return ctx.action('new-chapter');
+    },
     night() {
       const p = state.readPrefs;
       const theme = state.prefs;
       const dark = isDarkPaper(theme.paper);
-      const themes = p.themes || { day: { paper: '#f6f1e7', color: '#1f1d1a' }, night: { paper: '#1b1a18', color: '#d9d3c7' } };
+      const themes = p.themes || { day: { ...day }, night: { ...night } };
       themes[dark ? 'night' : 'day'] = { paper: theme.paper, color: theme.color };
       p.themes = themes;
       p.night = !dark;

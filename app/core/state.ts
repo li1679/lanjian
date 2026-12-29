@@ -1,6 +1,6 @@
 import { emptyLibrary, DEFAULT_SESSION, type Library, type Session } from '../data/schema';
 
-/** 应用状态：书库数据（schema 的 Library）+ 会话的 5 个键 + 界面状态。 */
+/** 书库、当前会话与临时界面状态。 */
 export type AppState = Library & Session & {
   batch: boolean;                    // 书架管理模式
   selected: Set<number>;             // 书架批量管理选中的书 id

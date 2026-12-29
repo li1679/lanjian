@@ -6,8 +6,9 @@ import { createRouter } from './core/router';
 import { createInitialState, type AppState } from './core/state';
 import { toast, runNoticeAction } from './core/toast';
 import { persistState } from './data/autosave';
+import { releaseExcept } from './data/chapter-info';
 import { createBackupFlows } from './features/backup/flows';
-import { compressCover } from './features/covers';
+import { observeCovers } from './features/covers';
 import { createDirectory } from './features/directory';
 import { installNativeHandlers } from './features/native/android';
 import { isNative } from './features/native/native';
@@ -73,7 +74,11 @@ sheet.addEventListener('click', (e) => {
   }
 });
 function prepareRender() {
-  if (state.page !== 'editor') editorPage.resetHistory();
+  const current = book();
+  if (current && (state.page === 'editor' || state.page === 'reader')) {
+    const radius = state.page === 'reader' ? 2 : 0;
+    releaseExcept(current.chapters.slice(Math.max(0, state.chapter - radius), state.chapter + radius + 1));
+  } else releaseExcept([]);
 }
 const searchUi = createSearchUi(ctx);
 registerActions(searchUi);
@@ -120,7 +125,10 @@ const handlers: Record<string, ActionHandler> = {
 registerActions({ actions: handlers });
 function renderHome() {
   if (state.tab === 'me') mePage.render?.();
-  else shelfPage.render?.();
+  else {
+    shelfPage.render?.();
+    ctx.onDispose(observeCovers(app, toast));
+  }
 }
 const router = createRouter(ctx, {
   editor: () => editorPage.render?.(),
@@ -151,33 +159,15 @@ await installNativeHandlers(ctx);
 
 render();
 registerShareHandler(async file => {
+  if (app.inert || sheet.querySelector('form[aria-busy="true"]')) throw new Error('正在保存，请完成后重新分享');
+  if (sheet.open) closeSheet();
   state.tab = 'edit';
   state.page = 'home';
   state.folder = null;
   render();
   txtFlows.openImport({ file });
 });
-document.addEventListener('moye:share-error', event => {
+document.addEventListener('lanjian:share-error', event => {
   toast((event as CustomEvent<string>).detail);
 });
 if (isNative) installNativeShareListener();
-// 首屏之后：已有的大封面在空闲时逐本自动压缩，结果更短才替换。
-const compressIdleCovers = () => {
-  const queue = state.books.filter((b) => (b.image?.length ?? 0) > 300_000).slice();
-  const step = () => {
-    const b = queue.shift();
-    if (!b?.image) return;
-    // 属性窄化不会带进闭包，先把封面字符串固定到局部常量。
-    const image = b.image;
-    void (async () => {
-      try {
-        const compressed = await compressCover(await (await fetch(image)).blob());
-        if (compressed.length < image.length) b.image = compressed;
-      } catch { /* 无法读取的封面保持原样 */ }
-      step();
-    })();
-  };
-  step();
-};
-if (typeof requestIdleCallback === 'function') requestIdleCallback(compressIdleCovers);
-else setTimeout(compressIdleCovers, 1500);

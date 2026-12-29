@@ -1,7 +1,10 @@
+import { chaptersForExport } from '../../data/content';
+import { isNative } from '../native/native';
 import { saveNow } from '../../data/autosave';
-import { nextLibraryOrder, type Book } from '../../data/schema';
+import { nextLibraryOrder, type Book, type Chapter } from '../../data/schema';
+import { rememberWords } from '../../data/chapter-info';
 import { saveTextFile } from './files';
-import { exportText, txtFilename, type ParsedText, type ChapterText } from './text';
+import { streamText, type ExportOptions, type ParsedText, type ChapterText } from './text';
 import type { AppState } from '../../core/state';
 
 type Context = {
@@ -13,14 +16,53 @@ type Context = {
   toast: (text: string) => void;
 };
 
+type ImportReady = Omit<ParsedText, 'chapters'> & { chapters: Chapter[] };
+
+// 短操作直接更新表单；超过 240 ms 才展开任务胶囊，避免切换文件时闪烁。
+function startTask(label: string) {
+  let visible = false, progress: number | undefined;
+  const emit = (done = false, failed = false) =>
+    document.dispatchEvent(new CustomEvent('lanjian:task', { detail: { label, progress, done, failed } }));
+  const timer = setTimeout(() => { visible = true; emit(); }, 240);
+  return {
+    update(message: string, fraction?: number) {
+      label = message;
+      progress = fraction;
+      if (visible) emit();
+    },
+    finish(message: string, failed = false) {
+      clearTimeout(timer);
+      label = message;
+      if (visible) emit(true, failed);
+      return visible;
+    },
+  };
+}
+
 export function createTxtFlows(context: Context) {
   const { state, openSheet, closeSheet, render, toast } = context;
   const sheet = document.querySelector<HTMLDialogElement>('#sheet')!;
   let worker: Worker | undefined;
   let revision = 0;
   let busy = false;
-  sheet.addEventListener('cancel', event => { if (busy) event.preventDefault(); });
-  sheet.addEventListener('close', () => { worker?.terminate(); revision++; });
+  let parsing: ReturnType<typeof startTask> | undefined;
+  function stopParsing(label = '已取消识别', failed = false) {
+    revision++;
+    worker?.terminate();
+    worker = undefined;
+    parsing?.finish(label, failed);
+    parsing = undefined;
+  }
+  function setBusy(form: HTMLFormElement, value: boolean) {
+    busy = value;
+    form.setAttribute('aria-busy', String(value));
+    for (const control of Array.from(form.elements)) (control as HTMLInputElement).disabled = value;
+  }
+  sheet.addEventListener('cancel', event => {
+    if (busy) event.preventDefault();
+    else stopParsing();
+  });
+  sheet.addEventListener('close', () => { if (!sheet.open) stopParsing(); });
   sheet.addEventListener('click', event => {
     if (busy && !(event.target as HTMLElement).closest('form')) {
       event.preventDefault();
@@ -49,7 +91,7 @@ export function createTxtFlows(context: Context) {
     const file = options.file;
     const appendTo = options.appendTo;
     openSheet(appendTo ? '导入章节到本书' : '导入 TXT', `<form id="txt-import-form">
-      <button id="txt-reselect" type="button">重新选择文件</button>
+      <button id="txt-reselect" type="button">重选文件</button>
       <p id="txt-summary" class="hint" role="status">正在读取并识别…</p>
       <p id="txt-warning" class="error"></p>
       <div id="txt-result" hidden>
@@ -62,52 +104,49 @@ export function createTxtFlows(context: Context) {
     const find = <T extends HTMLElement>(selector: string) => form.querySelector<T>(selector)!;
     const confirm = find<HTMLButtonElement>('#txt-confirm');
     const error = find('#txt-error');
-    let parsed: ParsedText | undefined;
-    const parse = async () => {
-      const selected = file;
-      const current = ++revision;
-      worker?.terminate();
-      parsed = undefined;
-      confirm.disabled = true;
-      find('#txt-result').hidden = true;
-      error.textContent = '';
-      find('#txt-warning').textContent = '';
-      find('#txt-summary').textContent = '正在读取并识别…';
-      try {
-        if (!/\.txt$/i.test(selected.name)) throw new Error('请选择 .txt 格式的文件。');
-        const bytes = await selected.arrayBuffer();
+    let parsed: ImportReady | undefined;
+    const parse = () => {
+      stopParsing();
+      const current = revision;
+      const summary = find('#txt-summary');
+      const failure = (message: string) => {
         if (current !== revision) return;
+        error.textContent = message;
+        summary.textContent = '识别未完成，请重选文件。';
+        stopParsing('章节识别失败', true);
+      };
+      try {
+        if (!/\.txt$/i.test(file.name)) throw new Error('请选择 .txt 格式的文件。');
+        parsing = startTask('正在读取 TXT…');
         worker = new Worker(new URL('./txt.worker.ts', import.meta.url), { type: 'module' });
-        const failure = (message: string) => {
-          if (current !== revision) return;
-          error.textContent = message;
-          find('#txt-summary').textContent = '识别未完成，请重新选择文件。';
-          worker?.terminate();
-        };
         worker.onerror = event => failure(event.message || '识别程序无法启动，请重试。');
+        worker.onmessageerror = () => failure('无法读取章节，请重试。');
         worker.onmessage = event => {
           if (current !== revision) return;
           if (event.data.error) { failure(event.data.error); return; }
-          parsed = event.data.result as ParsedText;
-          if (!appendTo) {
-            find<HTMLInputElement>('#txt-title').value = parsed.name;
+          if (event.data.phase) {
+            summary.textContent = event.data.phase;
+            parsing?.update(event.data.phase, event.data.progress);
+            return;
           }
+          const { result, counts } = event.data as { result: ImportReady; counts: Uint32Array };
+          result.chapters.forEach((chapter, i) => rememberWords(chapter, counts[i]));
+          parsed = result;
           if (!appendTo) {
-            const duplicate = state.books.some(book => book.sourceHash === parsed!.hash);
-            find('#txt-duplicate-row').hidden = !duplicate;
-            find<HTMLInputElement>('#txt-duplicate').checked = false;
+            find<HTMLInputElement>('#txt-title').value = result.name;
+            find('#txt-duplicate-row').hidden = !state.books.some(book => book.sourceHash === result.hash);
           }
-          find('#txt-summary').textContent = selected.name + ' · ' + parsed.encoding.toUpperCase() + ' · ' + parsed.chapters.length + ' 章 · ' + parsed.characters.toLocaleString() + ' 字符（含标题和空白）';
-          find('#txt-warning').textContent = parsed.warning ?? '';
+          summary.textContent = result.chapters.length + ' 章 · ' + result.characters.toLocaleString() + ' 字符';
+          summary.title = file.name + ' · ' + result.encoding.toUpperCase();
+          summary.setAttribute('aria-description', summary.title);
+          find('#txt-warning').textContent = result.warning ?? '';
           find('#txt-result').hidden = false;
           confirm.disabled = false;
-          worker?.terminate();
+          stopParsing('已识别 ' + result.chapters.length + ' 章');
         };
-        worker.postMessage({ bytes, filename: selected.name, encoding: 'auto', mode: 'auto' }, [bytes]);
-      } catch (failure) {
-        if (current !== revision) return;
-        error.textContent = String(failure instanceof Error ? failure.message : failure);
-        find('#txt-summary').textContent = '文件读取失败。';
+        worker.postMessage({ file, encoding: 'auto', mode: 'auto' });
+      } catch (reason) {
+        failure(reason instanceof Error ? reason.message : String(reason));
       }
     };
     find('#txt-reselect').addEventListener('click', () => openImport({ appendTo }));
@@ -115,77 +154,68 @@ export function createTxtFlows(context: Context) {
       event.preventDefault();
       event.stopPropagation();
       if (!parsed || busy) return;
-      const chapters = parsed.chapters.map(chapter => ({ ...chapter, id: crypto.randomUUID() }));
-      if (appendTo) {
-        const previousChapters = appendTo.chapters;
-        busy = true;
-        for (const control of Array.from(form.elements)) (control as HTMLInputElement).disabled = true;
-        error.textContent = '';
-        confirm.textContent = '正在保存…';
-        appendTo.chapters = [...previousChapters, ...chapters];
-        try {
-          await saveNow(state);
-          busy = false;
-          closeSheet();
-          state.book = appendTo.id;
-          state.page = 'chapters';
-          render();
-          toast(`已追加 ${chapters.length} 章`);
-        } catch (failure) {
-          appendTo.chapters = previousChapters;
-          error.textContent = '导入未保存，请重试：' + String(failure instanceof Error ? failure.message : failure);
-          busy = false;
-          for (const control of Array.from(form.elements)) (control as HTMLInputElement).disabled = false;
-          confirm.textContent = '重新追加';
-        }
-        return;
-      }
-      const name = find<HTMLInputElement>('#txt-title').value.trim();
+      const name = appendTo ? appendTo.name : find<HTMLInputElement>('#txt-title').value.trim();
       if (!name) { error.textContent = '书名不能为空。'; return; }
-      if (state.books.some(book => book.sourceHash === parsed!.hash) && !find<HTMLInputElement>('#txt-duplicate').checked) {
-        error.textContent = '此文件已经导入。若要再建一本，请勾选重复导入。';
+      if (!appendTo && state.books.some(book => book.sourceHash === parsed!.hash) && !find<HTMLInputElement>('#txt-duplicate').checked) {
+        error.textContent = '此文件已经导入。';
         return;
       }
-      busy = true;
-      for (const control of Array.from(form.elements)) (control as HTMLInputElement).disabled = true;
+      setBusy(form, true);
       error.textContent = '';
       confirm.textContent = '正在保存…';
-      let id = Date.now();
-      while (state.books.some(book => book.id === id)) id++;
-      const imported: Book = {
-        id, name, author: parsed.author, group: null,
-        libraryOrder: nextLibraryOrder(context.state, null), chapters, sourceHash: parsed.hash,
-      };
-      state.books.push(imported);
+      const task = startTask('正在保存 ' + parsed.chapters.length + ' 章');
+      const previous = appendTo?.chapters;
+      let importedId: number | undefined;
       try {
+        const chapters = parsed.chapters;
+        if (appendTo && previous) {
+          appendTo.chapters = [...previous, ...chapters];
+        } else {
+          let id = Date.now();
+          while (state.books.some(book => book.id === id)) id++;
+          importedId = id;
+          state.books.push({
+            id, name, author: parsed.author, group: null,
+            libraryOrder: nextLibraryOrder(state, null), chapters, sourceHash: parsed.hash,
+          });
+        }
         await saveNow(state);
-        busy = false;
-        closeSheet();
+      } catch (failure) {
+        if (appendTo && previous) appendTo.chapters = previous;
+        if (importedId !== undefined) state.books = state.books.filter(book => book.id !== importedId);
+        error.textContent = '导入未保存，请重试：' + String(failure instanceof Error ? failure.message : failure);
+        confirm.textContent = appendTo ? '重新追加' : '重新导入';
+        task.finish('导入未保存', true);
+        return;
+      } finally {
+        setBusy(form, false);
+      }
+      closeSheet();
+      if (appendTo) {
+        state.book = appendTo.id;
+        state.page = 'chapters';
+      } else {
         state.book = null;
         state.chapter = 0;
         state.folder = null;
         state.page = 'home';
         state.readerControls = false;
-        render();
-        toast('已导入并保存');
-      } catch (failure) {
-        state.books = state.books.filter(book => book.id !== id);
-        error.textContent = '导入未保存，请重试：' + String(failure instanceof Error ? failure.message : failure);
-        busy = false;
-        for (const control of Array.from(form.elements)) (control as HTMLInputElement).disabled = false;
-        confirm.textContent = '重新导入';
       }
+      const message = appendTo ? '已追加 ' + parsed.chapters.length + ' 章' : '已导入并保存';
+      if (!task.finish(message)) toast(message);
+      render();
     });
-    void parse();
+    parse();
   }
 
   function openExport(book: Book, chapter?: ChapterText) {
+    if (busy) return;
     openSheet('导出 TXT', `<form id="txt-export-form">
       <label class="form-field"><span>文件名称</span><input id="export-name" required maxlength="104"></label>
       <label class="row"><span>包含章节标题</span><input id="export-titles" type="checkbox" ${chapter ? '' : 'checked'}></label>
       <label class="row"><span>包含书名和作者</span><input id="export-metadata" type="checkbox"></label>
-      <label class="form-field"><span>章节之间额外空行</span><select id="export-spacing"><option value="original">保持原文</option><option value="0">额外换行</option><option value="1">额外一空行</option><option value="2">额外两空行</option></select></label>
-      <p class="hint">UTF-8 · 生成新文件。正文中的缩进和空行会保留。</p>
+      <label class="form-field"><span>章节间隔</span><select id="export-spacing"><option value="original">保持原文</option><option value="0">换行</option><option value="1">空一行</option><option value="2">空两行</option></select></label>
+      <p id="export-status" class="hint" role="status"></p>
       <p id="export-error" class="error" role="alert"></p>
       <button class="primary">导出</button>
     </form>`);
@@ -197,25 +227,50 @@ export function createTxtFlows(context: Context) {
       event.stopPropagation();
       if (busy) return;
       const button = form.querySelector<HTMLButtonElement>('.primary')!;
+      const status = find('#export-status');
+      const error = find('#export-error');
+      const filename = find<HTMLInputElement>('#export-name').value;
+      const options: ExportOptions = {
+        titles: find<HTMLInputElement>('#export-titles').checked,
+        metadata: find<HTMLInputElement>('#export-metadata').checked,
+        spacing: find<HTMLSelectElement>('#export-spacing').value as ExportOptions['spacing'],
+      };
+      setBusy(form, true);
+      button.textContent = '正在导出…';
+      error.textContent = '';
+      status.textContent = '正在保存最新内容…';
+      const task = startTask('正在准备 TXT');
+      let writing = false;
       try {
-        const filename = txtFilename(find<HTMLInputElement>('#export-name').value);
-        busy = true;
-        button.disabled = true;
-        find('#export-error').textContent = '';
         await saveNow(state);
-        const text = exportText({ ...book, chapters: chapter ? [chapter] : book.chapters }, {
-          titles: find<HTMLInputElement>('#export-titles').checked,
-          metadata: find<HTMLInputElement>('#export-metadata').checked,
-          spacing: find<HTMLSelectElement>('#export-spacing').value as 'original' | '0' | '1' | '2',
+        const text = streamText(book, chapter ? [chapter] : chaptersForExport(book.chapters), options);
+        status.textContent = isNative ? '请选择保存位置' : '正在生成 TXT…';
+        task.update(status.textContent);
+        let last = -Infinity;
+        const result = await saveTextFile(filename, text, written => {
+          writing = true;
+          const now = performance.now();
+          if (now - last < 200) return;
+          last = now;
+          status.textContent = '已处理 ' + written.toLocaleString() + ' 字符';
+          task.update(status.textContent);
         });
-        const result = await saveTextFile(filename, text);
-        busy = false;
-        if (result === 'cancelled') return;
+        if (result === 'cancelled') {
+          status.textContent = '已取消保存';
+          task.finish('已取消保存');
+          return;
+        }
         closeSheet();
-        toast(result === 'saved' ? '已导出 TXT' : '已发起 TXT 下载');
+        const message = result === 'saved' ? '已导出 TXT' : '已发起 TXT 下载';
+        if (!task.finish(message)) toast(message);
       } catch (failure) {
-        find('#export-error').textContent = '导出未完成：' + String(failure instanceof Error ? failure.message : failure);
-      } finally { busy = false; button.disabled = false; }
+        status.textContent = isNative && writing ? '目标文件可能不完整，请重新导出。' : '';
+        error.textContent = '导出未完成：' + String(failure instanceof Error ? failure.message : failure);
+        task.finish('导出未完成，请重试', true);
+      } finally {
+        setBusy(form, false);
+        button.textContent = '导出';
+      }
     });
   }
   return { openImport, openExport };

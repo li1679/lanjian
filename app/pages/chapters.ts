@@ -1,4 +1,6 @@
 import Sortable from 'sortablejs';
+import { virtualRows, type RowAnchor } from '../kit/virtual';
+import { motionEnabled } from '../kit/motion';
 import { $, $$, $maybe, esc } from '../core/dom';
 import { icon, ib, toolMenu, cover } from '../kit/ui';
 import { onLongPress } from '../kit/long-press';
@@ -9,7 +11,7 @@ import { wordsOf, bookWords } from '../features/editor/text-tools';
 import { pendingBookUndo, takeBookUndo } from '../features/editor/book-undo';
 import { saveNow } from '../data/autosave';
 import { updateChapters } from '../core/library';
-import type { Book } from '../data/schema';
+import type { Book, Chapter } from '../data/schema';
 import type { ActionHandler, Ctx, PageModule } from '../core/context';
 
 // 确认弹层（ui/forms.ts）与一键排版（编辑器模块）由组装入口注入。
@@ -30,7 +32,36 @@ export function openChapter(ctx: Ctx, arg?: string) {
 
 export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModule {
   const state = ctx.state;
-  let chapterSort: Sortable | null = null;
+  let view: ReturnType<typeof virtualRows>;
+  let displayed: Chapter[] = [];
+  let focusIndex: number | undefined;
+  const positions = new Map<number, RowAnchor & { chapterId: string }>();
+
+  function rememberPosition(book: Book) {
+    const anchor = view.anchor(focusIndex);
+    const rows = displayed;
+    displayed = [];
+    focusIndex = undefined;
+    const next = book.chapters;
+    if (!anchor || !next.length) {
+      positions.delete(book.id);
+      return;
+    }
+    const chapter = rows[anchor.index];
+    let chapterId = chapter.id;
+    if (next.length < rows.length && next[anchor.index] !== chapter && !next.includes(chapter)) {
+      // 锚点本身被删时，优先把后面第一条未删章节补到原位；删到末尾则取最后一章。
+      const retained = new Set(next);
+      chapterId = (rows.find((c, i) => i > anchor.index && retained.has(c)) ?? next[next.length - 1]).id;
+    }
+    positions.set(book.id, { ...anchor, chapterId });
+  }
+
+  function refreshOrder(book: Book, index: number) {
+    displayed = book.chapters;
+    focusIndex = index;
+    view.refresh();
+  }
 
   function currentBook(): Book {
     const b = ctx.book();
@@ -42,36 +73,78 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
     const b = currentBook();
     const managing = state.chapterBatch;
     const selected = state.selectedChapters;
-    const all = b.chapters.length > 0 && b.chapters.every(c => selected.has(c));
-    ctx.app.innerHTML = `<main class="app-shell chapter-page ${managing ? "chapter-managing" : ""}"><header class="topbar">${ib("chevron-left", managing ? "退出章节管理" : "返回书架", managing ? "finish-chapters" : "home")}<div class="title center"><h2>${esc(b.name)}</h2><small>${bookWords(b).toLocaleString()} 字</small></div>${managing ? `<button class="text-action" data-action="finish-chapters">完成</button>` : ib("ellipsis-vertical", "书籍菜单", "book-menu")}</header><div class="chapter-toolbar"><strong>章节</strong><small ${managing ? 'role="status" aria-live="polite"' : ""}>${managing ? `已选 ${selected.size} / ${b.chapters.length} 章` : `${b.chapters.length} 章`}</small>${managing ? "" : ib("square-check-big", "管理章节", "manage-chapters") + ib("file-plus-2", "新建章节", "new-chapter")}</div><section class="chapter-list">${b.chapters.map((c, i) => managing ? `<button class="chapter-row chapter-select-row ${selected.has(c) ? "chapter-selected" : ""}" data-chapter-index="${i}" data-chapter-handle="${i}" data-action="select-chapter:${i}" aria-pressed="${selected.has(c)}" title="点击选择，长按拖动排序">${icon(selected.has(c) ? "square-check" : "square")}<div class="chapter-info"><strong>${esc(c.name)}</strong><small>${wordsOf(c).toLocaleString()} 字</small></div></button>` : `<div class="chapter-swipe"><button class="chapter-delete" data-action="delete-chapter:${i}" aria-label="删除章节：${esc(c.name)}">删除</button><button class="chapter-row" data-action="chapter:${i}"><div class="chapter-info"><strong>${esc(c.name)}</strong><small>${wordsOf(c).toLocaleString()} 字</small></div>${icon("chevron-right")}</button></div>`).join("")}</section>${!b.chapters.length ? '<div class="empty">暂无章节</div>' : ""}${managing ? `<footer class="batch-footer chapter-batch-footer"><button data-action="select-all-chapters" ${b.chapters.length ? "" : "disabled"}>${icon(all ? "square-minus" : "square-check-big")}${all ? "取消全选" : "全选"}</button><button data-action="invert-chapters" ${b.chapters.length ? "" : "disabled"}>${icon("repeat-2")}反选</button><button data-action="move-chapters" ${selected.size ? "" : "disabled"}>${icon("arrow-up-down")}移动</button><button data-action="delete-chapters" ${selected.size ? "" : "disabled"}>${icon("trash-2")}删除 (${selected.size})</button></footer>` : `<button class="new-chapter" data-action="new-chapter">${icon("file-plus-2")}新建章节</button>`}</main>`;
-    if (!managing) enableChapterSwipe($('.chapter-list'));
+    const all = b.chapters.length > 0 && b.chapters.length === selected.size;
+    const total = b.chapters.length;
+    const create = `<button class="new-chapter" data-action="new-chapter">${icon("plus")}新建章节</button>`;
+    ctx.app.innerHTML = `<main class="app-shell chapter-page ${managing ? "chapter-managing" : ""}">
+      <header class="topbar">
+        ${ib("chevron-left", managing ? "退出章节管理" : "返回书架", managing ? "finish-chapters" : "home")}
+        ${managing ? '<button class="text-action" data-action="finish-chapters">完成</button>' : ib("ellipsis", "书籍菜单", "book-menu")}
+      </header>
+      <div class="chapter-heading"><h2>${esc(b.name)}</h2></div>
+      ${total || managing ? `<div class="chapter-toolbar">
+        <small ${managing ? 'role="status" aria-live="polite"' : ""}>
+          ${managing ? `已选 ${selected.size} / ${total} 章` : `${total} 章 · ${bookWords(b).toLocaleString()} 字`}
+        </small>
+        ${managing ? "" : ib("square-check-big", "管理章节", "manage-chapters") + create}
+      </div>` : ""}
+      <section class="chapter-list"></section>
+      ${!total && !managing ? `<div class="chapter-start">${create}</div>` : ""}
+      ${managing ? `<footer class="batch-footer chapter-batch-footer">
+        <button data-action="select-all-chapters" ${total ? "" : "disabled"}>${icon(all ? "square-minus" : "square-check-big")}${all ? "取消全选" : "全选"}</button>
+        <button data-action="invert-chapters" ${total ? "" : "disabled"}>${icon("repeat-2")}反选</button>
+        <button data-action="move-chapters" ${selected.size && !all ? "" : "disabled"}>${icon("arrow-up-down")}移动</button>
+        <button data-action="delete-chapters" ${selected.size ? "" : "disabled"}>${icon("trash-2")}删除 (${selected.size})</button>
+      </footer>` : ""}
+    </main>`;
+    const list = $('.chapter-list');
+    displayed = b.chapters;
+    view = virtualRows(list, managing ? list : window, b.chapters.length, i => {
+      const c = b.chapters[i];
+      const selected = state.selectedChapters;
+      return managing ? `<button class="chapter-row chapter-select-row ${selected.has(c) ? "chapter-selected" : ""}" data-chapter-index="${i}" data-chapter-handle="${i}" data-action="select-chapter:${i}" aria-pressed="${selected.has(c)}" aria-keyshortcuts="ArrowUp ArrowDown">${icon(selected.has(c) ? "square-check" : "square")}<div class="chapter-info"><strong>${esc(c.name)}</strong><small>${wordsOf(c).toLocaleString()} 字</small></div></button>` : `<div class="chapter-swipe"><button class="chapter-delete" data-action="delete-chapter:${i}" aria-label="删除章节：${esc(c.name)}">删除</button><button class="chapter-row" data-action="chapter:${i}"><div class="chapter-info"><strong>${esc(c.name)}</strong><small>${wordsOf(c).toLocaleString()} 字</small></div></button></div>`;
+    });
+    const saved = positions.get(b.id);
+    if (saved && total) {
+      const index = displayed[saved.index]?.id === saved.chapterId ? saved.index :
+        displayed.findIndex(c => c.id === saved.chapterId);
+      focusIndex = index < 0 ? Math.min(saved.index, total - 1) : index;
+      view.restore(focusIndex, saved);
+    } else if (!managing) {
+      window.scrollTo(0, 0);
+    }
+    ctx.onDispose(() => {
+      rememberPosition(b);
+      view.dispose();
+    });
+    if (!managing) enableChapterSwipe(list);
     if (managing && b.chapters.length) {
-      chapterSort = new Sortable($('.chapter-list'), {
-        draggable: "[data-chapter-index]",
+      const sort = new Sortable(list, {
+        draggable: '[data-chapter-index]',
         delay: 300,
         delayOnTouchOnly: true,
         touchStartThreshold: 6,
-        animation: 150,
+        animation: motionEnabled() ? 150 : 0,
         forceFallback: true,
         fallbackTolerance: 5,
-        ghostClass: "drag-ghost",
-        onEnd() {
-          updateChapters(state, $$<HTMLElement>("[data-chapter-index]").map(el => b.chapters[Number(el.dataset.chapterIndex)]), b);
-          reindexChapterRows();
+        ghostClass: 'drag-ghost',
+        onStart: view.freeze,
+        onEnd(event) {
+          const from = Number(event.item.dataset.chapterIndex);
+          const to = event.newDraggableIndex == null ? from : view.start + event.newDraggableIndex;
+          if (from !== to && from >= 0 && to >= 0 && to < b.chapters.length) {
+            const next = [...b.chapters];
+            next.splice(to, 0, ...next.splice(from, 1));
+            updateChapters(state, next, b);
+          }
+          refreshOrder(b, to);
         },
       });
-      ctx.onDispose(() => { chapterSort?.destroy(); chapterSort = null; });
+      ctx.onDispose(() => sort.destroy());
     }
-    ctx.onDispose(attachFastScroll(window));
-  }
-
-  function reindexChapterRows() {
-    $$<HTMLElement>(".chapter-list [data-chapter-index]").forEach((row, i) => {
-      row.dataset.chapterIndex = String(i);
-      row.dataset.chapterHandle = String(i);
-      row.dataset.action = "select-chapter:" + i;
-    });
-    updateChapterSelection();
+    ctx.onDispose(attachFastScroll(managing ? list : window));
+    // 滑块不参与拖拽排序，也不能被虚拟列表重绘移除。
+    if (managing) list.after($('.fast-scroll', list));
   }
 
   function updateChapterSelection(index?: number) {
@@ -88,13 +161,13 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
       row.insertAdjacentHTML('afterbegin', icon(active ? 'square-check' : 'square'));
     }
     $('.chapter-toolbar small').textContent = `已选 ${selected.size} / ${chapters.length} 章`;
-    const all = chapters.length > 0 && chapters.every(c => selected.has(c));
+    const all = chapters.length > 0 && chapters.length === selected.size;
     $<HTMLButtonElement>('[data-action="select-all-chapters"]').innerHTML = icon(all ? 'square-minus' : 'square-check-big') + (all ? '取消全选' : '全选');
     const remove = $<HTMLButtonElement>('[data-action="delete-chapters"]');
     remove.disabled = !selected.size;
     remove.innerHTML = icon('trash-2') + `删除 (${selected.size})`;
     const move = $<HTMLButtonElement>('[data-action="move-chapters"]');
-    move.disabled = !selected.size;
+    move.disabled = !selected.size || all;
   }
 
   function chapterSelection(_arg?: string, _arg2?: string, _arg3?: string, raw?: string) {
@@ -123,19 +196,16 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
       const next = [...b.chapters];
       if (to < 0 || to >= next.length) return;
       [next[from], next[to]] = [next[to], next[from]];
-      const list = $('.chapter-list');
-      const scroll = list.scrollTop;
-      const sibling = list.children[to];
-      list.insertBefore(handle, to < from ? sibling : sibling.nextSibling);
       updateChapters(state, next, b);
-      reindexChapterRows();
-      list.scrollTop = scroll;
-      handle.focus({ preventScroll: true });
+      refreshOrder(b, to);
+      view.reveal(to, 'nearest');
+      $<HTMLElement>(`[data-chapter-handle="${to}"]`).focus({ preventScroll: true });
     });
     onLongPress(ctx.app, '.chapter-page:not(.chapter-managing) [data-action^="chapter:"]', target => {
       const index = Number(target.dataset.action?.split(':')[1]);
       const chapter = currentBook().chapters[index];
       if (!chapter) return;
+      focusIndex = index;
       state.chapterBatch = true;
       state.selectedChapters = new Set([chapter]);
       ctx.render();
@@ -143,17 +213,27 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
     document.addEventListener('submit', event => {
       if (!(event.target instanceof HTMLFormElement) || event.target.id !== 'move-chapters-form') return;
       event.preventDefault();
-      const input = event.target.elements.namedItem('chapter') as HTMLInputElement | null;
-      moveSelectedChapters('after', Number(input?.value));
+      const input = event.target.elements.namedItem('chapter') as HTMLInputElement;
+      const n = input.valueAsNumber;
+      if (!Number.isInteger(n) || n < 1 || n > currentBook().chapters.length) return;
+      const target = currentBook().chapters[n - 1];
+      if (state.selectedChapters.has(target)) {
+        input.setCustomValidity('目标章节已选');
+        input.reportValidity();
+        input.addEventListener('input', () => input.setCustomValidity(''), { once: true });
+        return;
+      }
+      moveSelectedChapters(target);
     });
   }
 
-  function moveSelectedChapters(target: 'first' | 'last' | 'after', chapterNumber = 0) {
+  function moveSelectedChapters(target: 'first' | 'last' | Chapter) {
     const b = currentBook();
     const selected = b.chapters.filter(chapter => state.selectedChapters.has(chapter));
     if (!selected.length) return;
     const remaining = b.chapters.filter(chapter => !state.selectedChapters.has(chapter));
-    const index = target === 'first' ? 0 : target === 'last' ? remaining.length : Math.min(remaining.length, Math.max(0, Math.trunc(chapterNumber)));
+    // 目标是移动前那一章，不能用移动前的序号切分已经剔除了选中章的数组。
+    const index = target === 'first' ? 0 : target === 'last' ? remaining.length : remaining.indexOf(target) + 1;
     updateChapters(state, [...remaining.slice(0, index), ...selected, ...remaining.slice(index)], b);
     ctx.closeSheet();
     ctx.render();
@@ -203,7 +283,7 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
       const b = currentBook();
       ctx.openSheet(
         "书籍详情",
-        `<div class="cover-picker">${cover(b)}</div><h2>${esc(b.name)}</h2><p class="hint">${esc(b.author || "未署名")} · ${b.chapters.length} 章 · ${bookWords(b)} 字</p><p class="hint">${esc(b.description || "暂无简介")}</p>`,
+        `<div class="cover-picker">${cover(b)}</div><h2>${esc(b.name)}</h2><p class="hint">${b.author ? esc(b.author) + ' · ' : ''}${b.chapters.length} 章 · ${bookWords(b)} 字</p>${b.description ? `<p class="hint">${esc(b.description)}</p>` : ''}`,
       );
     },
     'delete-book'() {
@@ -246,15 +326,22 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
     },
     'select-chapter'(arg) {
       const b = currentBook();
-      const c = b.chapters[Number(arg)];
-      state.selectedChapters.has(c) ? state.selectedChapters.delete(c) : state.selectedChapters.add(c);
-      updateChapterSelection(Number(arg));
+      const index = Number(arg);
+      const c = b.chapters[index];
+      if (state.selectedChapters.has(c)) state.selectedChapters.delete(c);
+      else {
+        state.selectedChapters.add(c);
+        focusIndex = index;
+      }
+      updateChapterSelection(index);
     },
     'select-all-chapters': chapterSelection,
     'invert-chapters': chapterSelection,
     'move-chapters'() {
       if (!state.selectedChapters.size) return;
-      ctx.openSheet('移动章节', `<button class="row" data-action="move-chapters-to:first"><span>移到最前</span>${icon('chevron-right')}</button><button class="row" data-action="move-chapters-to:last"><span>移到最后</span>${icon('chevron-right')}</button><form id="move-chapters-form"><label class="form-field"><span>移到第 N 章之后</span><input name="chapter" type="number" min="0" max="${currentBook().chapters.length}" value="1" inputmode="numeric"></label><button class="primary" type="submit">移动</button></form>`);
+      const chapters = currentBook().chapters;
+      const firstAvailable = chapters.findIndex(c => !state.selectedChapters.has(c));
+      ctx.openSheet('移动章节', `<button class="row" data-action="move-chapters-to:first"><span>移到最前</span>${icon('chevron-right')}</button><button class="row" data-action="move-chapters-to:last"><span>移到最后</span>${icon('chevron-right')}</button><form id="move-chapters-form"><label class="form-field"><span>移到第 N 章之后</span><input name="chapter" type="number" min="1" required max="${chapters.length}" value="${firstAvailable + 1}" inputmode="numeric"></label><button class="primary" type="submit">移动</button></form>`);
     },
     'move-chapters-to'(arg) {
       if (arg === 'first' || arg === 'last') moveSelectedChapters(arg);
@@ -279,7 +366,9 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
       await saveNow(state);
       ctx.toast('已删除 1 章', { label: '撤销', run: () => {
         if (b.chapters.includes(c) || !state.books.includes(b)) return;
-        b.chapters.splice(Math.min(index, b.chapters.length), 0, c);
+        const restored = [...b.chapters];
+        restored.splice(Math.min(index, restored.length), 0, c);
+        updateChapters(state, restored, b);
         if (position) state.editing[c.id] = position;
         ctx.render();
       } });
@@ -290,7 +379,7 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
     },
     'confirm-chapters'() {
       const b = currentBook();
-      const removed = b.chapters.map((c, index) => ({ c, index, position: state.editing[c.id] })).filter(({ c }) => state.selectedChapters.has(c)).sort((x, y) => x.index - y.index);
+      const removed = b.chapters.map((c, index) => ({ c, index, position: state.editing[c.id] })).filter(({ c }) => state.selectedChapters.has(c));
       updateChapters(state, b.chapters.filter(c => !state.selectedChapters.has(c)), b);
       for (const { c } of removed) delete state.editing[c.id];
       state.selectedChapters.clear();
@@ -298,11 +387,14 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
       ctx.render();
       ctx.toast(`已删除 ${removed.length} 章`, { label: '撤销', run: () => {
         if (!state.books.includes(b)) return;
+        const restored = [...b.chapters];
+        const entries = new Set(restored);
         for (const { c, index, position } of removed) {
-          if (b.chapters.includes(c)) continue;
-          b.chapters.splice(Math.min(index, b.chapters.length), 0, c);
+          if (entries.has(c)) continue;
+          restored.splice(Math.min(index, restored.length), 0, c);
           if (position) state.editing[c.id] = position;
         }
+        updateChapters(state, restored, b);
         ctx.render();
       } });
     },
@@ -313,10 +405,11 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
       const entry = state.book !== null ? takeBookUndo(state.book) : null;
       if (!entry) return;
       const b = currentBook();
+      const indexed = new Map(b.chapters.map(c => [c.id, c]));
       let skipped = 0;
       for (const change of entry.changes) {
-        const c = b.chapters.find(item => item.id === change.chapterId);
-        if (c && c.body === change.after) c.body = change.before;
+        const c = indexed.get(change.chapterId);
+        if (c && c.body === change.after) ctx.editor.commitBody(change.before, c);
         else skipped++;
       }
       ctx.closeSheet();

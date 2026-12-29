@@ -10,6 +10,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.provider.OpenableColumns
 import android.util.Base64
+import android.util.Log
 import android.view.WindowManager
 import android.webkit.WebView
 import androidx.activity.result.ActivityResult
@@ -26,18 +27,35 @@ import com.getcapacitor.PluginMethod
 import com.getcapacitor.WebViewListener
 import com.getcapacitor.annotation.ActivityCallback
 import com.getcapacitor.annotation.CapacitorPlugin
-import java.io.ByteArrayOutputStream
+import java.io.BufferedWriter
+import java.io.Closeable
 import java.io.IOException
 import java.io.InputStream
 import java.util.Locale
+import java.util.UUID
 
-@CapacitorPlugin(name = "MoyeNative")
-class MoyeNativePlugin : Plugin() {
+@CapacitorPlugin(name = "LanjianNative")
+class LanjianNativePlugin : Plugin() {
     companion object {
         private const val SHARE_LIMIT = 32 * 1024 * 1024
+        private const val WRITE_UNITS = 32 * 1024
+        private const val SHARE_BYTES = 96 * 1024
     }
 
-    private var themeColor = Color.parseColor("#f6f1e7")
+    // PluginMethod 在 Capacitor 的任务线程上顺序运行。Activity 回调也切回同一线程后再访问文件。
+    private class Document(val writer: BufferedWriter) {
+        val id = UUID.randomUUID().toString()
+    }
+    private class Share(val input: InputStream) {
+        val id = UUID.randomUUID().toString()
+        val buffer = ByteArray(SHARE_BYTES)
+        var total = 0
+    }
+    private var choosingDocument = false
+    private var output: Document? = null
+    private var share: Share? = null
+
+    private var themeColor = Color.parseColor("#fafbfc")
     private var darkTheme = false
 
     private fun applyNativeTheme() {
@@ -99,7 +117,13 @@ class MoyeNativePlugin : Plugin() {
                 .build()
         }
         bridge.addWebViewListener(object : WebViewListener() {
+            private var loaded = false
+            override fun onPageStarted(webView: WebView) {
+                if (loaded) bridge.execute { releaseTransfers() }
+            }
+
             override fun onPageCommitVisible(view: WebView, url: String) {
+                loaded = true
                 ViewCompat.requestApplyInsets(decor)
             }
         })
@@ -129,51 +153,121 @@ class MoyeNativePlugin : Plugin() {
         }
     }
 
+    private fun release(resource: Closeable?) {
+        try {
+            resource?.close()
+        } catch (error: Exception) {
+            Log.w("Lanjian", "文件流关闭未完成", error)
+        }
+    }
+
+    private fun releaseTransfers() {
+        choosingDocument = false
+        release(output?.writer)
+        output = null
+        release(share?.input)
+        share = null
+    }
+
+    override fun handleOnDestroy() {
+        bridge.execute { releaseTransfers() }
+        super.handleOnDestroy()
+    }
+
     @PluginMethod
-    fun saveText(call: PluginCall) {
+    fun beginDocument(call: PluginCall) {
+        // 此调用会被 Capacitor 保存到 Activity 实例状态；只允许很小的文件元信息。
         val name = call.getString("name")
-        val text = call.getString("text")
-        if (name.isNullOrBlank() || text == null || name.any { it in "/\\:*?\"<>|" || it.code < 32 }) {
-            call.reject("文件名称或正文无效")
+        val mime = call.getString("mime")
+        if (name.isNullOrBlank() || name.length > 255 || name.any { it in "/\\:*?\"<>|" || it.code < 32 } ||
+            call.data.length() != 2 || (mime != "text/plain" && mime != "application/json")) {
+            call.reject("文件名或文件类型无效")
+            return
+        }
+        if (choosingDocument || output != null) {
+            call.reject("有文件正在导出，请稍后再试")
             return
         }
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = if (call.getString("mime") == "application/json") "application/json" else "text/plain"
+            type = mime
             putExtra(Intent.EXTRA_TITLE, name)
         }
+        choosingDocument = true
         try {
             startActivityForResult(call, intent, "documentCreated")
         } catch (error: Exception) {
+            choosingDocument = false
             call.reject("无法打开系统保存窗口", error)
         }
     }
 
     @ActivityCallback
     private fun documentCreated(call: PluginCall?, result: ActivityResult) {
-        if (call == null) return
-        if (result.resultCode != Activity.RESULT_OK) {
-            call.resolve(JSObject().put("cancelled", true))
-            return
-        }
-        val uri = result.data?.data
-        if (uri == null) {
-            call.reject("系统未返回保存位置")
-            return
-        }
         bridge.execute {
+            val pending = choosingDocument
+            choosingDocument = false
+            if (call == null) return@execute
+            if (!pending || call.callbackId == PluginCall.CALLBACK_ID_DANGLING) {
+                call.reject("导出已中断，请重新选择保存位置")
+                return@execute
+            }
+            if (result.resultCode != Activity.RESULT_OK) {
+                call.resolve(JSObject().put("cancelled", true))
+                return@execute
+            }
+            val uri = result.data?.data
+            if (uri == null) {
+                call.reject("系统未返回保存位置")
+                return@execute
+            }
             try {
-                val text = call.getString("text") ?: throw IOException("导出正文已失效")
                 val stream = context.contentResolver.openOutputStream(uri, "wt")
                     ?: throw IOException("所选位置无法写入")
-                stream.bufferedWriter(Charsets.UTF_8).use { writer ->
-                    writer.write(text)
-                    writer.flush()
-                }
-                call.resolve(JSObject().put("cancelled", false))
+                val doc = Document(stream.bufferedWriter(Charsets.UTF_8))
+                output = doc
+                call.resolve(JSObject().put("cancelled", false).put("id", doc.id))
             } catch (error: Exception) {
-                call.reject("文件未写入完成：" + error.message, error)
+                release(output?.writer)
+                output = null
+                call.reject("无法打开导出文件：" + error.message, error)
             }
+        }
+    }
+
+    @PluginMethod
+    fun writeDocument(call: PluginCall) {
+        val doc = output
+        if (doc == null || doc.id != call.getString("id")) {
+            call.reject("导出已中断，请重试")
+            return
+        }
+        try {
+            val text = call.getString("text")
+            if (text == null || text.length > WRITE_UNITS) throw IOException("导出数据块无效")
+            doc.writer.write(text)
+            call.resolve()
+        } catch (error: Exception) {
+            release(doc.writer)
+            output = null
+            call.reject("文件写入未完成：" + error.message, error)
+        }
+    }
+
+    @PluginMethod
+    fun closeDocument(call: PluginCall) {
+        val doc = output
+        if (doc == null || doc.id != call.getString("id")) {
+            if (call.getBoolean("abort") == true) call.resolve() else call.reject("导出已中断，请重试")
+            return
+        }
+        output = null
+        try {
+            // 关闭时将缓冲区写完，只有关闭成功后才向界面报告成功。
+            doc.writer.close()
+            call.resolve()
+        } catch (error: Exception) {
+            call.reject("文件未写入完成：" + error.message, error)
         }
     }
 
@@ -248,43 +342,88 @@ class MoyeNativePlugin : Plugin() {
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }
-        val text = if (intent.action == Intent.ACTION_SEND && uri == null) intent.getStringExtra(Intent.EXTRA_TEXT) else null
+        val text = if (intent.action == Intent.ACTION_SEND && uri == null) intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() else null
         if (uri == null && text == null) return
         intent.action = null
         bridge.execute {
+            if (share != null) {
+                notifyListeners("shareReceived", JSObject().put("error", "正在读取上一个分享文件，请稍后重试"), true)
+                return@execute
+            }
             val result = try {
-                val (name, bytes) = if (uri != null) readShared(uri) else Pair("分享的文本.txt", text!!.toByteArray(Charsets.UTF_8))
-                JSObject().put("name", name).put("data", Base64.encodeToString(bytes, Base64.NO_WRAP))
+                val name = if (uri != null) sharedName(uri) else "分享的文本.txt"
+                val input = if (uri != null) {
+                    context.contentResolver.openInputStream(uri) ?: throw IOException("无法打开分享文件")
+                } else {
+                    text!!.byteInputStream()
+                }
+                val source = Share(input)
+                share = source
+                nextChunk(source).put("name", name)
             } catch (error: Exception) {
-                JSObject().put("error", error.message ?: "无法读取分享的文件")
+                release(share?.input)
+                share = null
+                JSObject().put("error", error.message ?: "无法读取分享文件")
             }
             notifyListeners("shareReceived", result, true)
         }
     }
 
-    private fun readShared(uri: Uri): Pair<String, ByteArray> {
-        val resolver = context.contentResolver
+    private fun sharedName(uri: Uri): String {
+        if (uri.scheme != "content") throw IOException("请选择本地分享文件")
         var name = "导入的文本.txt"
-        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
             if (cursor.moveToFirst()) {
                 if (!cursor.isNull(0)) name = cursor.getString(0)
-                if (!cursor.isNull(1) && cursor.getLong(1) > SHARE_LIMIT) throw IOException("文件超过 32MB，暂不支持导入")
+                if (!cursor.isNull(1) && cursor.getLong(1) > SHARE_LIMIT) throw IOException("文件超过 32 MiB，暂不支持分享导入")
             }
         }
-        val bytes = resolver.openInputStream(uri)?.use { readLimited(it) } ?: throw IOException("无法打开这个文件")
-        if (!name.endsWith(".txt", ignoreCase = true)) name += ".txt"
-        return Pair(name, bytes)
+        return if (name.endsWith(".txt", ignoreCase = true)) name else "$name.txt"
     }
 
-    private fun readLimited(input: InputStream): ByteArray {
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(64 * 1024)
-        while (true) {
-            val count = input.read(buffer)
+    // 保留原始编码。接收端处理完上一块后再拉下一块，避免完整字节数组及整本 Base64 同时驻留。
+    private fun nextChunk(source: Share): JSObject {
+        var size = 0
+        while (size < source.buffer.size) {
+            val count = source.input.read(source.buffer, size, source.buffer.size - size)
             if (count < 0) break
-            output.write(buffer, 0, count)
-            if (output.size() > SHARE_LIMIT) throw IOException("文件超过 32MB，暂不支持导入")
+            if (count == 0) throw IOException("无法继续读取分享文件")
+            size += count
+            source.total += count
+            if (source.total > SHARE_LIMIT) throw IOException("文件超过 32 MiB，暂不支持分享导入")
         }
-        return output.toByteArray()
+        val result = JSObject().put("data", Base64.encodeToString(source.buffer, 0, size, Base64.NO_WRAP))
+        if (size < source.buffer.size) {
+            source.input.close()
+            share = null
+        } else {
+            result.put("next", source.id)
+        }
+        return result
+    }
+
+    @PluginMethod
+    fun readShare(call: PluginCall) {
+        val source = share
+        if (source == null || source.id != call.getString("id")) {
+            call.reject("分享文件已失效，请重新分享")
+            return
+        }
+        try {
+            call.resolve(nextChunk(source))
+        } catch (error: Exception) {
+            release(source.input)
+            share = null
+            call.reject(error.message ?: "分享文件读取失败", error)
+        }
+    }
+
+    @PluginMethod
+    fun closeShare(call: PluginCall) {
+        if (share?.id == call.getString("id")) {
+            release(share?.input)
+            share = null
+        }
+        call.resolve()
     }
 }

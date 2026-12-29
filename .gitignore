@@ -15,4 +15,9 @@ releases/
 !.env.example
 keystore.properties
 signing.properties
+core/target/
+store/target/
+app/engine.generated.ts
+android/app/src/main/jniLibs/
+android/signing/
 .DS_Store

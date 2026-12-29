@@ -74,6 +74,7 @@ test('精简导入面板，空作者与元数据不进入章节，导入后留�
   await expect(page.locator('#txt-title')).toHaveValue('空作者小说');
   await expect(page.locator('#txt-summary')).toContainText('1 章');
   await page.locator('#txt-confirm').click();
+  await expect(page.locator('#txt-import-form')).toBeHidden();
   await expect(page.locator('.books')).toBeVisible();
   await expect(page.locator('.chapter-page, .reader')).toHaveCount(0);
   await page.reload();

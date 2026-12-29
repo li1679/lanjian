@@ -1,7 +1,10 @@
 // 书库数据的唯一定义：类型、默认值、规范化、校验、数据库行格式、版本迁移。
 // 规则：新增要保存的字段，先在这里登记，并写明哪个页面读它。
 
-export const SCHEMA_VERSION = 5;
+import { day, refreshPalette } from '../kit/palette';
+import { chapterSummary, fromSummary, isLoaded } from './chapter-info';
+
+export const SCHEMA_VERSION = 6;
 
 // search 供编辑器“本章查找”工具使用；默认工具栏不放置。
 export const TOOL_IDS = ['copy', 'format', 'undo', 'redo', 'directory', 'settings', 'keyboard', 'find', 'search', 'top', 'bottom', 'previous', 'next'] as const;
@@ -12,8 +15,11 @@ export type SelectionPosition = { start: number; end: number; backward: boolean;
 // TXT 导出读取：raw 保留原始标题/换行及文件头；文件头不进入阅读、编辑正文。
 export type SourceHeading = { name: string; raw: string };
 export type Chapter = { id: string; name: string; body: string; sourceHeading?: SourceHeading | null };
+// A symbol keeps this runtime marker out of saved JSON and exported backups.
+export const deferredCover = Symbol('cover');
 
 export type Book = {
+  [deferredCover]?: true;
   id: number;
   name: string;
   author: string;
@@ -28,6 +34,8 @@ export type Book = {
 export type Group = { id: number; name: string; libraryOrder?: number };
 
 export type Prefs = {
+  motion?: 'auto' | 'quiet' | 'off';
+  glass?: 'auto' | 'solid';
   font: number; line: number; bold: boolean;
   indent: boolean; spaces: boolean; paragraph: '不限' | 0 | 1 | 2 | 3;   // 一键排版规则
   margin: number; bottom: number;
@@ -50,7 +58,12 @@ export type ReadPrefs = {
 export type Toolbars = { top: (ToolId | null)[]; bottom: (ToolId | null)[] };
 export type ReadingPosition = { chapter: number; chapterId?: string; scroll: number; anchor?: Anchor; percent?: number; at?: number };   // percent 和 at 给阅读书架显示进度、最近阅读排序用
 export type EditingPosition = { scroll: number; selection?: SelectionPosition; anchor?: Anchor };
-export type Session = { tab: 'edit' | 'read' | 'me'; page: 'home' | 'chapters' | 'editor' | 'reader'; folder: number | null; book: number | null; chapter: number };
+export type Session = {
+  tab: 'edit' | 'read' | 'me'; page: 'home' | 'chapters' | 'editor' | 'reader';
+  folder: number | null; book: number | null; chapter: number;
+  // 书稿架的续写入口独立于当前路由；章节重排后按 ID 恢复。
+  writing?: { bookId: number; chapterId: string };
+};
 
 export type Library = {
   books: Book[]; groups: Group[]; view: 'grid' | 'list'; readSort: 'manual' | 'recent';
@@ -61,9 +74,9 @@ export type Library = {
 export const DEFAULT_PREFS: Prefs = {
   font: 20, line: 1.8, bold: false, indent: true, spaces: false, paragraph: '不限', margin: 24, bottom: 80,
   grid: false, near: true, thick: false, lineType: '短虚线', lineColor: '#dadde0',
-  color: '#1f1d1a', paper: '#f6f1e7', fontFamily: '系统默认',
+  ...day, fontFamily: '系统默认',
 };
-export const DEFAULT_READ_PREFS: ReadPrefs = { font: 20, line: 1.8, margin: 24, bottom: 80, paper: '#f6f1e7', color: '#1f1d1a', brightness: 100, fontFamily: '系统默认', tidy: '关', tapPaging: true, keepAwake: true, immersive: false, brightnessAuto: true };
+export const DEFAULT_READ_PREFS: ReadPrefs = { font: 20, line: 1.8, margin: 24, bottom: 80, ...day, brightness: 100, fontFamily: '宋体', tidy: '关', tapPaging: true, keepAwake: true, immersive: false, brightnessAuto: true };
 export const DEFAULT_TOOLBARS: Toolbars = { top: ['copy', 'format', 'undo', 'redo', 'directory', 'settings'], bottom: ['keyboard', 'find', 'top', 'bottom', null, null] };
 export const DEFAULT_SESSION: Session = { tab: 'edit', page: 'home', folder: null, book: null, chapter: 0 };
 
@@ -77,8 +90,8 @@ export function emptyLibrary(): Library {
 
 /** 各自存成一行的字段（books 按书、章分行存）。 */
 export const FIELD_ROWS = ['groups', 'view', 'readSort', 'prefs', 'toolbars', 'reading', 'readPrefs', 'editing', 'restorePoint'] as const;
-/** state 顶层的这 5 个键合起来存成一行 session。 */
-export const SESSION_KEYS = ['tab', 'page', 'folder', 'book', 'chapter'] as const;
+/** 当前路由和独立续写位置共用 session 行。 */
+export const SESSION_KEYS = ['tab', 'page', 'folder', 'book', 'chapter', 'writing'] as const;
 /** 完整备份包含的字段（不含 restorePoint 和 session）。 */
 export const BACKUP_FIELDS = ['books', 'groups', 'view', 'readSort', 'prefs', 'toolbars', 'reading', 'readPrefs', 'editing'] as const;
 
@@ -86,14 +99,33 @@ export type Row = { id: string; value: string };
 export const rowId = {
   book: (id: number) => `book:${id}`,
   chapter: (id: string) => `chapter:${id}`,
+  // ':' and ';' sort next to each other, so the catalog skips both ranges.
+  block: (id: string, i: number) => `chapter;${i}:${id}`,
+  summary: (id: string) => `summary:${id}`,
   cover: (id: number) => `cover:${id}`,
 };
 
 export function bookRowValue(book: Book): string {
   const { chapters, image: _image, ...meta } = book;
-  return JSON.stringify({ ...meta, chapterIds: chapters.map(chapter => chapter.id) });
+  return JSON.stringify({ ...meta, hasCover: book[deferredCover] || !!book.image, chapterIds: chapters.map(chapter => chapter.id) });
 }
-export const chapterRowValue = (chapter: Chapter): string => JSON.stringify(chapter);
+const BLOCK = 65536;
+export const blockCount = (units: number) => units > BLOCK ? Math.ceil(units / BLOCK) : 0;
+export function* chapterRows(chapter: Chapter): Generator<Row> {
+  const summary = chapterSummary(chapter);
+  const blocks = blockCount(summary.units);
+  const { body, ...header } = chapter;
+  yield { id: rowId.summary(chapter.id), value: JSON.stringify(summary) };
+  yield { id: rowId.chapter(chapter.id), value: JSON.stringify(blocks ? { ...header, blocks } : chapter) };
+  let start = 0;
+  for (let i = 0; i < blocks; i++) {
+    let end = Math.min(body.length, (i + 1) * BLOCK);
+    const last = body.charCodeAt(end - 1);
+    if (end < body.length && last >= 0xd800 && last <= 0xdbff) end--;
+    yield { id: rowId.block(chapter.id, i), value: JSON.stringify(body.slice(start, end)) };
+    start = end;
+  }
+}
 export const coverRowValue = (image: string): string => JSON.stringify(image);
 
 /** 除章节正文之外的全部行；schema 行放在最后。 */
@@ -102,7 +134,7 @@ export function metaRows(library: Library, session: Session): Row[] {
   rows.push({ id: 'session', value: JSON.stringify(session) });
   rows.push({ id: 'book-order', value: JSON.stringify(library.books.map(book => book.id)) });
   for (const book of library.books) {
-    // 封面行放在书行前面：迁移是分批提交的，这样即使中途断电，也不会出现"书行已经去掉 image、封面行还没写进去"的情况
+    // 封面单独存放，书籍排序和重命名不需要重写图片。
     if (book.image) rows.push({ id: rowId.cover(book.id), value: coverRowValue(book.image) });
     rows.push({ id: rowId.book(book.id), value: bookRowValue(book) });
   }
@@ -110,13 +142,19 @@ export function metaRows(library: Library, session: Session): Row[] {
   return rows;
 }
 
+export function* libraryRows(library: Library, session: Session = DEFAULT_SESSION): Generator<Row> {
+  for (const book of library.books) for (const chapter of book.chapters) {
+    yield* chapterRows(chapter);
+  }
+  yield* metaRows(library, session);
+}
+
 export function toRows(library: Library, session: Session = DEFAULT_SESSION): Row[] {
-  const chapters = library.books.flatMap(book => book.chapters.map(chapter => ({ id: rowId.chapter(chapter.id), value: chapterRowValue(chapter) })));
-  return [...chapters, ...metaRows(library, session)];
+  return Array.from(libraryRows(library, session));
 }
 
 /** 读任意旧版本或当前版本的行。renamedChapters 记下规范化时改过标题的章节，供迁移用。 */
-export function fromRows(rows: Map<string, string>) {
+export function fromRows(rows: Map<string, string>, catalog = false) {
   const used = new Set<string>(['schema', 'session', 'book-order', ...FIELD_ROWS]);
   const read = (id: string) => {
     const value = rows.get(id);
@@ -128,9 +166,19 @@ export function fromRows(rows: Map<string, string>) {
   const raw: Record<string, unknown> = {};
   for (const field of FIELD_ROWS) raw[field] = optional(field);
   raw.books = ((optional('book-order') ?? []) as number[]).map(id => {
-    const { chapterIds, image, ...meta } = read(rowId.book(id));
+    const { chapterIds, image, hasCover, ...meta } = read(rowId.book(id));
     const cover = optional(rowId.cover(id)) ?? image;   // 版本 2 存在 cover 行；版本 1 内嵌在书行里
-    return { ...meta, ...(cover ? { image: cover } : {}), chapters: (chapterIds as string[]).map(chapterId => read(rowId.chapter(chapterId))) };
+    const chapters = (chapterIds as string[]).map(chapterId => {
+      const summary = rowId.summary(chapterId);
+      used.add(summary);
+      if (catalog) return fromSummary(chapterId, read(summary));
+      const record = read(rowId.chapter(chapterId));
+      if (!record.blocks) return record;
+      const { blocks, ...chapter } = record;
+      chapter.body = Array.from({ length: blocks }, (_, i) => read(rowId.block(chapterId, i))).join('');
+      return chapter;
+    });
+    return { ...meta, ...(cover ? { image: cover } : catalog && hasCover ? { [deferredCover]: true } : {}), chapters };
   });
   const renamedChapters = new Set<string>();
   const library = normalizeLibrary(raw, renamedChapters);
@@ -160,6 +208,13 @@ export function normalizeLibrary(raw: any, renamedChapters?: Set<string>): Libra
   delete (prefs as Record<string, unknown>).autoScroll;
   delete (prefs as Record<string, unknown>).punctuation;
   const readPrefs = { ...base.readPrefs, ...raw.readPrefs };
+  refreshPalette(prefs);
+  refreshPalette(readPrefs);
+  if (readPrefs.themes?.day && readPrefs.themes?.night) {
+    readPrefs.themes = { day: { ...readPrefs.themes.day }, night: { ...readPrefs.themes.night } };
+    refreshPalette(readPrefs.themes.day);
+    refreshPalette(readPrefs.themes.night);
+  }
   delete (readPrefs as Record<string, unknown>).volumePaging;   // 停用字段不进入运行时状态；本轮不增加旧数据迁移版本。
   const bookIds = new Set(books.map(book => String(book.id)));
   const chapterIds = new Set(books.flatMap(book => book.chapters.map(chapter => chapter.id)));
@@ -189,7 +244,17 @@ export function normalizeSession(raw: any, library: Library): Session {
   if (page === 'editor' && !book!.chapters.length) page = 'chapters';
   const last = Math.max(0, (book?.chapters.length ?? 1) - 1);
   const chapter = Math.min(Math.max(0, Number(session.chapter) || 0), last);
-  return { tab, page, folder, book: book ? book.id : null, chapter };
+  const result: Session = { tab, page, folder, book: book ? book.id : null, chapter };
+  const lastWrite = session.writing;
+  if (lastWrite) {
+    const owner = library.books.find(b => b.id === lastWrite.bookId);
+    if (owner?.chapters.some(c => c.id === lastWrite.chapterId)) {
+      result.writing = { bookId: owner.id, chapterId: lastWrite.chapterId };
+    }
+  } else if (tab === 'edit' && book && library.editing[book.chapters[chapter]?.id]) {
+    result.writing = { bookId: book.id, chapterId: book.chapters[chapter].id };
+  }
+  return result;
 }
 
 type Ordered = { libraryOrder?: number };
@@ -217,10 +282,10 @@ export function nextLibraryOrder(library: { books: { group: number | null; libra
 
 /** 把旧版本的行升级到当前版本。只返回需要写入和删除的行，schema 行在 upserts 最后。可以重复执行。 */
 export function migrateRows(rows: Map<string, string>): { upserts: Row[]; deletes: string[] } {
-  const { library, session, orphanRows, renamedChapters } = fromRows(rows);
+  const { library, session, orphanRows } = fromRows(rows);
   const upserts: Row[] = [];
   for (const book of library.books) for (const chapter of book.chapters) {
-    if (renamedChapters.has(chapter.id)) upserts.push({ id: rowId.chapter(chapter.id), value: chapterRowValue(chapter) });
+    for (const row of chapterRows(chapter)) if (rows.get(row.id) !== row.value) upserts.push(row);
   }
   for (const row of metaRows(library, session)) if (row.id !== 'schema' && rows.get(row.id) !== row.value) upserts.push(row);
   upserts.push({ id: 'schema', value: String(SCHEMA_VERSION) });
@@ -271,7 +336,8 @@ export function validateLibrary(value: unknown): asserts value is Library {
       requireValue(book.group === null || Number.isSafeInteger(book.group) && (!checkGroups || groups.has(book.group)), '分组引用无效');
       requireValue(!book.image || typeof book.image === 'string' && /^data:image\/(?:png|jpeg|jpg|webp|gif|avif|bmp|svg\+xml);base64,[a-zA-Z0-9+/=\s]+$/.test(book.image), '封面须为内嵌图片');
       for (const chapter of book.chapters) {
-        requireValue(object(chapter) && typeof chapter.id === 'string' && chapter.id.length > 0 && !chapterIds.has(chapter.id) && typeof chapter.name === 'string' && typeof chapter.body === 'string', '章节无效或 ID 重复');
+        requireValue(object(chapter) && typeof chapter.id === 'string' && chapter.id.length > 0 && !chapterIds.has(chapter.id) && typeof chapter.name === 'string'
+          && (!isLoaded(chapter as Chapter) || typeof chapter.body === 'string'), '章节无效或 ID 重复');
         chapterIds.add(chapter.id);
         if (chapter.sourceHeading != null) requireValue(object(chapter.sourceHeading) && typeof chapter.sourceHeading.name === 'string' && typeof chapter.sourceHeading.raw === 'string', '章节来源标题错误');
       }
@@ -289,6 +355,8 @@ export function validateLibrary(value: unknown): asserts value is Library {
     for (const key of ['paper', 'color']) requireValue(typeof preferences[key] === 'string' && /^#[0-9a-fA-F]{6}$/.test(preferences[key]), '颜色无效');
     for (const key of ['margin', 'bottom']) if (preferences[key] !== undefined) requireValue(Number.isFinite(Number(preferences[key])) && Number(preferences[key]) >= 0 && Number(preferences[key]) <= 500, '边距无效');
   }
+  if (value.prefs.motion !== undefined) requireValue(['auto', 'quiet', 'off'].includes(value.prefs.motion), '动态效果设置无效');
+  if (value.prefs.glass !== undefined) requireValue(['auto', 'solid'].includes(value.prefs.glass), '玻璃材质设置无效');
   if (value.readPrefs.themes) for (const key of ['day', 'night']) {
     const theme = value.readPrefs.themes[key];
     requireValue(object(theme) && /^#[0-9a-fA-F]{6}$/.test(theme.paper) && /^#[0-9a-fA-F]{6}$/.test(theme.color), '日夜主题无效');

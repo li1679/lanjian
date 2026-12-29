@@ -17,6 +17,8 @@ if (signingPropertiesFile.exists()) {
 android {
     namespace = "com.localediting.app"
     compileSdk = rootProject.ext.compileSdkVersion
+    // Compress the four SQLite ABIs in the universal install package.
+    packaging { jniLibs { useLegacyPackaging = true } }
     signingConfigs {
         release {
             if (signingPropertiesFile.exists()) {
@@ -28,7 +30,7 @@ android {
         }
     }
     defaultConfig {
-        applicationId "com.localediting.app"
+        applicationId "com.lanjian.reader"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode appVersion[0] * 10000 + appVersion[1] * 100 + appVersion[2]

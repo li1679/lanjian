@@ -7,59 +7,51 @@ export function onLongPress(
   ms = 500,
 ): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let active: { pointerId: number; x: number; y: number; target: HTMLElement; event: PointerEvent } | null = null;
-  let suppressClick: HTMLElement | null = null;
+  let gesture: AbortController | undefined;
 
   const cancel = () => {
     clearTimeout(timer);
-    timer = undefined;
-    active = null;
+    gesture?.abort();
+    gesture = undefined;
   };
-  const pointerDown = (raw: Event) => {
-    if (!(raw instanceof PointerEvent)) return;
-    const event = raw;
-    if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
-    const source = event.target instanceof Element ? event.target.closest<HTMLElement>(selector) : null;
-    if (!source || !root.contains(source)) return;
-    cancel();
-    active = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, target: source, event };
+  const pointerDown = (event: Event) => {
+    if (!(event instanceof PointerEvent) || !event.isPrimary || event.button !== 0) return;
+    const target = event.target instanceof Element && event.target.closest<HTMLElement>(selector);
+    if (!target || !root.contains(target)) return;
+
+    // 管理模式会替换触摸起点的 DOM。跟踪手势本身，不能要求抬手时还命中原节点。
+    const doc = root.ownerDocument;
+    gesture = new AbortController();
+    const watch = { capture: true, signal: gesture.signal };
+    let handled = false;
+    doc.addEventListener('pointerdown', cancel, watch);
+    doc.addEventListener('pointermove', move => {
+      if (!handled && move.pointerId === event.pointerId &&
+          Math.hypot(move.clientX - event.clientX, move.clientY - event.clientY) > 8) cancel();
+    }, watch);
+    doc.addEventListener('pointercancel', cancel, watch);
+    doc.addEventListener('pointerup', up => {
+      if (up.pointerId !== event.pointerId) return;
+      if (!handled) cancel();
+      else timer = setTimeout(cancel, 500);
+    }, watch);
+    doc.addEventListener('click', click => {
+      // 新的按下已解除拦截；键盘与辅助技术的独立激活也不应被吞掉。
+      if (!handled || click.detail === 0) return;
+      click.preventDefault();
+      click.stopImmediatePropagation();
+      cancel();
+    }, watch);
     timer = setTimeout(() => {
-      if (!active) return;
-      suppressClick = active.target;
-      handler(active.target, active.event);
-      timer = undefined;
+      if (!root.contains(target)) return cancel();
+      handled = true;
+      handler(target, event);
     }, ms);
   };
-  const pointerMove = (raw: Event) => {
-    if (!(raw instanceof PointerEvent)) return;
-    const event = raw;
-    if (!active || active.pointerId !== event.pointerId) return;
-    if (Math.hypot(event.clientX - active.x, event.clientY - active.y) > 8) cancel();
-  };
-  const pointerEnd = (raw: Event) => {
-    if (!(raw instanceof PointerEvent)) return;
-    const event = raw;
-    if (active?.pointerId === event.pointerId) cancel();
-  };
-  const click = (event: Event) => {
-    if (!suppressClick || !(event.target instanceof Node) || !suppressClick.contains(event.target)) return;
-    suppressClick = null;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  };
 
-  root.addEventListener('pointerdown', pointerDown);
-  root.addEventListener('pointermove', pointerMove);
-  root.addEventListener('pointerup', pointerEnd);
-  root.addEventListener('pointercancel', pointerEnd);
-  root.addEventListener('click', click, true);
+  root.addEventListener('pointerdown', pointerDown, true);
   return () => {
     cancel();
-    suppressClick = null;
-    root.removeEventListener('pointerdown', pointerDown);
-    root.removeEventListener('pointermove', pointerMove);
-    root.removeEventListener('pointerup', pointerEnd);
-    root.removeEventListener('pointercancel', pointerEnd);
-    root.removeEventListener('click', click, true);
+    root.removeEventListener('pointerdown', pointerDown, true);
   };
 }

@@ -1,4 +1,10 @@
-/* 纸墨风设计变量。颜色、字号、圆角、间距只能从这里取。 */
+/* 澜笺 · 纸白、铅灰、浓墨。色彩只出现在警示和用户的自选纸张中。 */
+@font-face {
+  font-family: "Lanjian Song";
+  src: url('/fonts/noto-serif-sc-chinese-simplified-500-normal.woff2') format('woff2');
+  font-weight: 500; font-display: swap;
+}
+
 :root {
   color-scheme: light;
   --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
@@ -6,41 +12,96 @@
   --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
   --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
 
-  --theme-paper: #f6f1e7;
-  --theme-ink: #1f1d1a;
+  --theme-paper: #fafbfc;
+  --theme-ink: #191c20;
   --c-paper: var(--theme-paper);
-  --c-surface: color-mix(in srgb, var(--theme-paper) 92%, var(--theme-ink));
   --c-ink: var(--theme-ink);
-  --c-ink-2: color-mix(in srgb, var(--theme-ink) 65%, var(--theme-paper));
-  --c-ink-3: color-mix(in srgb, var(--theme-ink) 42%, var(--theme-paper));
-  --c-line: color-mix(in srgb, var(--theme-ink) 14%, var(--theme-paper));
-  --c-edge: color-mix(in srgb, var(--theme-ink) 28%, var(--theme-paper));
-  --c-press: color-mix(in srgb, var(--theme-ink) 7%, transparent);
-  --c-seal: #b33a2e;        /* 朱砂：只做点缀（当前位置标记、印章、进度） */
-  --c-danger: #9f2f25;      /* 危险操作（实心按钮） */
-  --c-on-strong: var(--theme-paper);
-  --c-on-danger: #ffffff;
-  --c-mark: #f3e0b8;        /* 搜索命中的底色 */
-  --c-backdrop: rgb(20 18 15 / 0.38);
-  --c-mask: #000;            /* CSS mask 只读取透明度 */
+  --c-ink-2: color-mix(in srgb, var(--c-ink) 74%, var(--c-paper));
+  --c-ink-3: color-mix(in srgb, var(--c-ink) 63%, var(--c-paper));
+  --c-line: color-mix(in srgb, var(--c-ink) 11%, var(--c-paper));
+  --c-edge: color-mix(in srgb, var(--c-ink) 21%, var(--c-paper));
+  --c-surface: color-mix(in srgb, var(--c-paper) 32%, var(--surface-tint));
+  --c-recess: color-mix(in srgb, var(--c-ink) 4.5%, var(--c-paper));
+  --c-action: var(--c-ink);
+  --c-mark: #d0dce3;
+  --c-press: color-mix(in srgb, var(--c-action) 7%, transparent);
+  --c-selected: color-mix(in srgb, var(--c-action) 7%, var(--c-paper));
+  --c-danger: #a2383c;
+  --c-critical: #a2383c;
+  --c-success: #596f68;
+  --c-white: #fff;
+  --c-backdrop: rgb(17 21 27 / .24);
+  --c-mask: #000;
+  --accent-fill: #1c1f23;
+  --on-accent: #fff;
+  --surface-tint: #fff;
+  --glint: rgb(255 255 255 / .78);
+  --glass-edge: inset 0 1px 0 var(--glint);
+  --glass-base: color-mix(in srgb, var(--c-paper) var(--glass-density), transparent);
+  --glass-density: 84%;
+  --glass-filter: saturate(105%) blur(16px);
+  --sheet-base: color-mix(in srgb, var(--c-surface) var(--sheet-density), transparent);
+  --sheet-density: 97%;
+  --glass-sheen: linear-gradient(154deg, color-mix(in srgb, var(--glint) 48%, transparent), transparent 46%);
+  --soft-shadow: 0 1px 3px #1319220a, 0 3px 10px #13192208;
+  --lift-shadow: 0 8px 36px #13192212, 0 1px 2px #1319220a;
+  --cover-shadow: 0 10px 14px -9px #11182142, 0 2px 3px #12181c12, 0 0 0 .5px #21273415;
 
-  --fs-xs: 12px; --fs-s: 13px; --fs-m: 15px; --fs-l: 17px; --fs-xl: 20px; --fs-xxl: 26px;
-  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px; --sp-6: 32px;
-  --r-s: 4px; --r-l: 12px;
-  --tap: 44px;
-  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-
+  --fs-xs: 12px;
+  --fs-s: 13px;
+  --fs-m: 15px;
+  --fs-l: 17px;
+  --fs-xl: 20px;
+  --fs-xxl: 25px;
+  --fs-title: 30px;
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+  --gutter: clamp(20px, 6.4vw, 44px);
+  --r-s: 6px;
+  --r-m: 10px;
+  --r-l: 14px;
+  --r-xl: 22px;
+  --pill: 100vmax;
+  --tap: 46px;
+  --ease: cubic-bezier(.22, 1, .36, 1);
+  --spring: cubic-bezier(.22, 1.32, .36, 1);
   --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
-  --font-serif: "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, SimSun, serif;
+  --font-serif: "Lanjian Song", "Songti SC", "Noto Serif CJK SC", "Source Han Serif SC", STSong, SimSun, serif;
   --font-sans-cjk: system-ui, "PingFang SC", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
 
-  /* 书封色：按书 id 取第 N 种（D-17）。深色模式下不变，封面是“实物”。 */
-  --cover-0: #3d5a73; --cover-0-ink: #f3efe6;   /* 靛青 */
-  --cover-1: #9a6a45; --cover-1-ink: #fbf6ec;   /* 赭石 */
-  --cover-2: #3f5f4f; --cover-2-ink: #f1efe6;   /* 墨绿 */
-  --cover-3: #8e7a8f; --cover-3-ink: #fbf7f4;   /* 藕荷 */
-  --cover-4: #2f3a4f; --cover-4-ink: #efe9df;   /* 黛蓝 */
-  --cover-5: #6b5444; --cover-5-ink: #f6efe4;   /* 茶褐 */
-  --cover-6: #efe7d6; --cover-6-ink: #2b2621;   /* 米白 */
-  --cover-7: #5b7f86; --cover-7-ink: #f5f1ea;   /* 石青 */
+  --cover-0: #f4f5f6; --cover-0-ink: #1d1e20;
+  --cover-1: #343940; --cover-1-ink: #f4f5f7;
+  --cover-2: #dde1e4; --cover-2-ink: #161a1e;
+  --cover-3: #fafafa; --cover-3-ink: #1a1b1d;
+  --cover-4: #1c1e21; --cover-4-ink: #fafafa;
+  --cover-5: #e6ebec; --cover-5-ink: #15171a;
+  --cover-6: #f6f7f7; --cover-6-ink: #303532;
+  --cover-7: #535c64; --cover-7-ink: #fff;
+}
+
+:root[data-tone="dark"] {
+  --surface-tint: #23262a;
+  --accent-fill: #f0f2f3;
+  --on-accent: #16191c;
+  --c-mark: #45525c;
+  --c-danger: #ff9d9a;
+  --c-success: #b3c6bf;
+  --c-backdrop: rgb(0 0 0 / .46);
+  --glint: rgb(255 255 255 / .045);
+  --lift-shadow: 0 12px 28px -12px #0007;
+  --soft-shadow: 0 2px 12px #0002;
+  --cover-shadow: 0 8px 20px -7px #000a, 0 0 0 .5px #ffffff20;
+}
+:root[data-low-contrast] { --c-ink: #191c20; }
+:root[data-low-contrast][data-tone="dark"] { --c-ink: #f1f3f5; }
+:root[data-glass="solid"] { --glass-filter: none; --glass-density: 100%; --sheet-density: 100%; --glass-sheen: none; }
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root { --glass-filter: none; --glass-density: 100%; --sheet-density: 100%; }
+}
+@supports not (backdrop-filter: blur(1px)) {
+  :root { --glass-density: 100%; --sheet-density: 100%; }
 }

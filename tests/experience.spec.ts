@@ -104,8 +104,8 @@ test('reading shelf shows whole-book progress and sorts by most recent reading',
   await page.locator('.reader-progress input').fill('50');
   await expect(page.locator('#progress-value')).toHaveText('50%');
   await page.locator('[data-action="home"]').click();
-  await expect(page.locator('[data-book-id="2"] .book-progress')).toHaveText('读到 50%');
-  await expect(page.locator('[data-book-id="1"] .book-progress')).toHaveText('未读');
+  await expect(page.locator('[data-book-id="2"] .book-progress')).toHaveText('50%');
+  await expect(page.locator('[data-book-id="1"] .book-progress')).toHaveCount(0);
   await page.locator('[data-action="home-menu"]').click();
   await page.locator('[data-action="read-sort:recent"]').click();
   await expect(page.locator('.book').first()).toHaveAttribute('data-book-id', '2');
@@ -168,9 +168,9 @@ test('home navigation indicator is centered over each selected button', async ({
   for (const tab of ['read', 'me', 'edit']) {
     await page.locator('[data-action="tab:' + tab + '"]').click();
     const delta = await page.locator('.bottom-nav button.active').evaluate(el => {
-      const style = getComputedStyle(el, '::before');
-      const transform = new DOMMatrix(style.transform);
-      return parseFloat(style.left) + transform.m41 + parseFloat(style.width) / 2 - el.clientWidth / 2;
+      const lens = document.querySelector('.nav-lens')!.getBoundingClientRect();
+      const button = el.getBoundingClientRect();
+      return lens.left + lens.width / 2 - button.left - button.width / 2;
     });
     expect(Math.abs(delta)).toBeLessThan(1);
   }
@@ -225,10 +225,10 @@ test('theme presets update editor and reader colors and warn about low contrast'
   await page.locator('[data-action="settings:主题"]').click();
   await expect(page.locator('[data-action^="theme-preset:"]')).toHaveCount(5);
   await page.locator('[data-action="theme-preset:3"]').click();
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--paper').trim())).toBe('#e4ede4');
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim())).toBe('#2f3b36');
-  await page.locator('[data-action="pref:color:#e9e4da"]').click();
-  await expect(page.locator('.contrast-warning')).toContainText('可能看不清');
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--paper').trim())).toBe('#e4eceb');
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim())).toBe('#202b2c');
+  await page.locator('[data-action="pref:color:#ffffff"]').click();
+  await expect(page.locator('.contrast-warning')).toContainText('对比度偏低');
 
   await page.getByRole('button', { name: '关闭', exact: true }).click();
   await page.getByRole('button', { name: '返回目录', exact: true }).click();
@@ -238,8 +238,8 @@ test('theme presets update editor and reader colors and warn about low contrast'
   await page.locator('[data-action="reader-settings"]').click();
   await expect(page.locator('[data-action^="read-preset:"]')).toHaveCount(5);
   await page.locator('[data-action="read-preset:4"]').click();
-  expect(await page.locator('.reader').evaluate(el => getComputedStyle(el).getPropertyValue('--paper').trim())).toBe('#1b1a18');
-  expect(await page.locator('.reader').evaluate(el => getComputedStyle(el).getPropertyValue('--text').trim())).toBe('#d9d3c7');
+  expect(await page.locator('.reader').evaluate(el => getComputedStyle(el).getPropertyValue('--paper').trim())).toBe('#15171a');
+  expect(await page.locator('.reader').evaluate(el => getComputedStyle(el).getPropertyValue('--text').trim())).toBe('#e2e4e7');
 });
 
 test('reader font and tidy display change presentation without editing source text', async ({ page }) => {
@@ -325,18 +325,18 @@ test('reader theme presets keep night toggle and browser theme color in sync', a
   await page.locator('[data-action="reader-settings"]').click();
   await page.locator('[data-action="read-preset:4"]').click();
   await expect(page.locator('[data-action="night"]')).toContainText('日间');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1b1a18');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#15171a');
   await page.getByRole('button', { name: '关闭', exact: true }).click();
   await page.locator('[data-action="night"]').click();
   await expect(page.locator('[data-action="night"]')).toContainText('夜间');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#f6f1e7');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#fafbfc');
   await page.locator('[data-action="reader-settings"]').click();
   await page.locator('[data-action="read-preset:1"]').click();
   await expect(page.locator('[data-action="night"]')).toContainText('夜间');
   await page.getByRole('button', { name: '关闭', exact: true }).click();
   await page.locator('[data-action="night"]').click();
   await page.locator('[data-action="night"]').click();
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#fbf8f2');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#ffffff');
 });
 
 test('saved global theme applies on the shelf after a cold reload', async ({ page }) => {
@@ -349,8 +349,8 @@ test('saved global theme applies on the shelf after a cold reload', async ({ pag
   await page.locator('[data-action="home"]').click();
   await expect(page.locator('.save-status')).toHaveText('已保存');
   await page.reload();
-  await expect(page.locator('.home')).toHaveCSS('background-color', 'rgb(27, 26, 24)');
-  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#1b1a18');
+  await expect(page.locator('.home')).toHaveCSS('background-color', 'rgb(21, 23, 26)');
+  await expect(page.locator('meta[name="theme-color"]')).toHaveAttribute('content', '#15171a');
   expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('dark');
 });
 
@@ -365,13 +365,13 @@ test('reader colors remain consistent in layout and editor sheets after earlier 
   await page.locator('[data-action="reader-settings"]').click();
   await page.locator('[data-action="read-preset:4"]').click();
   await page.getByRole('button', { name: '关闭', exact: true }).click();
-  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim())).toBe('#d9d3c7');
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--text').trim())).toBe('#e2e4e7');
   await page.locator('[data-action="home"]').click();
   await page.locator('[data-action="tab:edit"]').click();
   await page.locator('[data-action="book:1"]').click();
   await page.locator('[data-action="chapter:0"]').click();
   await page.locator('[data-action="tool:settings"]').click();
-  await expect(page.locator('#sheet')).toHaveCSS('color', 'rgb(217, 211, 199)');
+  await expect(page.locator('#sheet')).toHaveCSS('color', 'rgb(226, 228, 231)');
   await page.locator('[data-action="layout"]').click();
   const slot = page.locator('[data-action="slot:top:0"]');
   expect(await slot.evaluate(element => {
@@ -379,8 +379,8 @@ test('reader colors remain consistent in layout and editor sheets after earlier 
     return document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest('button') === element;
   })).toBe(true);
   await slot.click();
-  await expect(page.locator('#sheet')).toHaveCSS('color', 'rgb(217, 211, 199)');
-  await expect(page.locator('#sheet')).toHaveCSS('background-color', 'rgb(27, 26, 24)');
+  await expect(page.locator('#sheet')).toHaveCSS('color', 'rgb(226, 228, 231)');
+  expect(await page.locator('#sheet').evaluate(el => getComputedStyle(el).getPropertyValue('--theme-paper').trim())).toBe('#15171a');
 });
 
 test('completed empty chapter preserves 100 percent across reload and color changes', async ({ page }) => {

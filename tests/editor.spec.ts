@@ -70,7 +70,7 @@ test('format applies immediately as one undo operation and is idempotent', async
   await expect(page.locator('#sheet')).not.toBeVisible();
 });
 
-test('undo history is cleared after leaving the chapter', async ({ page }) => {
+test('chapter undo and redo survive a trip to another chapter but not a restart', async ({ page }) => {
   await open(page);
   await editor(page).fill('第一次修改');
   await editor(page).fill('第二次修改');
@@ -79,7 +79,15 @@ test('undo history is cleared after leaving the chapter', async ({ page }) => {
   await editor(page).fill('另一章修改');
   await page.getByRole('button', { name: '返回目录', exact: true }).click();
   await page.locator('[data-action="chapter:0"]').click();
-  await expect(page.locator('[data-action="tool:undo"]')).toBeDisabled();
+  await page.locator('[data-action="tool:undo"]').click();
+  await expect(editor(page)).toHaveText('第一次修改');
+  await page.locator('[data-action="chapters"]').click();
+  await page.locator('[data-action="chapter:1"]').click();
+  await expect(editor(page)).toHaveText('另一章修改');
+  await page.locator('[data-action="chapters"]').click();
+  await page.locator('[data-action="chapter:0"]').click();
+  await page.locator('[data-action="tool:redo"]').click();
+  await expect(editor(page)).toHaveText('第二次修改');
   await editor(page).fill('第三次修改');
   await expect(page.locator('[data-action="tool:undo"]')).toBeEnabled();
   await expect(page.locator('[data-action="tool:redo"]')).toBeDisabled();
@@ -88,6 +96,7 @@ test('undo history is cleared after leaving the chapter', async ({ page }) => {
   await page.reload();
   await expect(page.locator('.editor')).toBeVisible();
   await expect(editor(page)).toHaveText('第三次修改');
+  await expect(page.locator('[data-action="tool:undo"]')).toBeDisabled();
 });
 
 test('editor save dot follows dirty and saved autosave states', async ({ page }) => {
@@ -232,4 +241,46 @@ test('title paste replaces line breaks with spaces', async ({ page }) => {
     element.dispatchEvent(new InputEvent('beforeinput', { inputType: 'insertFromPaste', dataTransfer, bubbles: true, cancelable: true }));
   });
   await expect(title).toHaveText('甲 乙');
+});
+
+test('超长单章跨分段退格、选区替换、撤销和重开不丢字', async ({ page }) => {
+  const source = '海上旧信'.repeat(12000) + '\n\n' + '潮汐🌊'.repeat(9500);
+  await open(page);
+  const body = editor(page);
+  await body.fill(source);
+  await expect(body.locator('.text-run').nth(1)).toBeAttached();
+  await page.keyboard.insertText('末');
+  expect(await body.textContent() === source + '末').toBe(true);
+  await page.keyboard.press('Control+z');
+  expect(await body.textContent() === source).toBe(true);
+  const reopen = async () => {
+    await page.locator('[data-action="chapters"]').click();
+    await page.locator('[data-action="chapter:0"]').click();
+    await expect(body.locator('.text-run').nth(1)).toBeAttached();
+  };
+  await reopen();
+  expect(await body.textContent() === source).toBe(true);
+  const select = (replace: boolean) => body.evaluate((el, replace) => {
+    const [a, b] = Array.from(el.querySelectorAll('.text-run'));
+    b.scrollIntoView({ block: 'start' });
+    (el as HTMLElement).focus({ preventScroll: true });
+    const sel = getSelection()!;
+    const cut = a.textContent!.length;
+    if (replace) sel.setBaseAndExtent(a.firstChild!, cut - 2, b.firstChild!, 3);
+    else sel.collapse(b.firstChild!, 0);
+    return cut;
+  }, replace);
+  const boundary = await select(false);
+  await page.keyboard.press('Backspace');
+  expect(await body.textContent() === source.slice(0, boundary - 1) + source.slice(boundary)).toBe(true);
+  await page.locator('[data-action="tool:undo"]').click();
+  expect(await body.textContent() === source).toBe(true);
+  const cut = await select(true);
+  await page.keyboard.insertText('墨燕');
+  const changed = source.slice(0, cut - 2) + '墨燕' + source.slice(cut + 3);
+  expect(await body.textContent() === changed).toBe(true);
+  await expect(page.locator('.save-status')).toHaveText('已保存');
+  await page.reload();
+  await expect(body.locator('.text-run').nth(1)).toBeAttached();
+  expect(await body.textContent() === changed).toBe(true);
 });

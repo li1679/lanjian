@@ -1,4 +1,4 @@
-// sortablejs 没有自带类型；这里只声明墨页用到的构造和 destroy。
+// sortablejs 没有自带类型；这里只声明澜笺用到的构造和 destroy。
 // 不新增 @types 依赖（CLAUDE.md：不新增第三方依赖）。
 declare module 'sortablejs' {
   type SortableOptions = {
@@ -11,7 +11,8 @@ declare module 'sortablejs' {
     delay?: number;
     delayOnTouchOnly?: boolean;
     touchStartThreshold?: number;
-    onEnd?: () => void;
+    onStart?: () => void;
+    onEnd?: (event: { item: HTMLElement; newDraggableIndex?: number }) => void;
     [key: string]: unknown;
   };
   export default class Sortable {

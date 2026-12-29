@@ -51,28 +51,45 @@ test('无图封面按书籍 id 稳定分配纸墨题签', async ({ page }) => {
   await expect(covers.nth(0)).toHaveAttribute('style', /--cover-bg:var\(--cover-4\);--cover-ink:var\(--cover-4-ink\)/);
   await expect(covers.nth(1)).toHaveAttribute('style', /--cover-bg:var\(--cover-5\);--cover-ink:var\(--cover-5-ink\)/);
   await expect(covers.nth(0).locator('.cover-label strong')).toHaveText('雨停之后');
-  await expect(covers.nth(0).locator('.cover-seal')).toHaveCount(1);
-  await expect(covers.nth(0).locator('small')).toHaveText('林间 著');
+  await expect(covers.nth(0)).toHaveCSS('background-image', /print-4\.png/);
+  await expect(covers.nth(0).locator('small')).toHaveText('林间');
 
   await page.locator('[data-action="new-book"]').click();
-  await expect(page.locator('.cover-picker .cover-label strong')).toHaveText('书名');
-  await expect(page.locator('.cover-picker .cover-seal')).toHaveCount(1);
+  await expect(page.locator('.cover-picker .cover-label strong')).toBeEmpty();
+  await expect(page.getByRole('button', { name: '选择封面' })).toBeVisible();
 });
 
-test('长书名预览保持在封面标签内并实时更新', async ({ page }) => {
+test('长名保留卷号，列表显示全名，预览不挤压插画', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 650 });
   await page.goto('/');
   await page.locator('[data-action="new-book"]').click();
-  const name = '这是一个很长很长的调试书名用于检查封面标题布局';
+  await page.locator('#book-name').fill('候鸟越过群山的漫长旅程');
+  const preview = page.locator('.cover-picker .cover-label strong');
+  await expect(preview).toHaveText('候鸟越过群山的漫长旅程');
+  await expect(preview.locator('span')).toHaveCount(2);
+  const name = '候鸟越过群山的漫长旅程与海上拾遗集·第二卷';
   await page.locator('#book-name').fill(name);
-  await expect(page.locator('.cover-picker .cover-label strong')).toHaveText(name);
-  const boxes = await page.locator('.cover-picker .cover-label, .cover-picker .cover-label strong, .cover-picker .cover-seal').evaluateAll(elements => elements.map(element => {
+  await expect(preview).toHaveText('候鸟越过群…第二卷');
+  await expect(page.locator('.cover-picker .cover small')).toBeHidden();
+  const boxes = await page.locator('.cover-picker .cover-label, .cover-picker .cover-label strong').evaluateAll(elements => elements.map(element => {
     const box = element.getBoundingClientRect();
     return { left: box.left, right: box.right, top: box.top, bottom: box.bottom };
   }));
-  const [label, title, seal] = boxes;
+  const [label, title] = boxes;
   expect(title.left).toBeGreaterThanOrEqual(label.left);
   expect(title.right).toBeLessThanOrEqual(label.right);
   expect(title.top).toBeGreaterThanOrEqual(label.top);
-  expect(title.bottom).toBeLessThanOrEqual(seal.top);
-  expect(seal.right).toBeLessThanOrEqual(label.right);
+  expect(title.bottom).toBeLessThanOrEqual(label.bottom);
+  expect(await preview.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.locator('#book-form button[type="submit"]').click();
+  await page.getByRole('button', { name: '返回书架', exact: true }).click();
+  const book = page.getByRole('button', { name, exact: true });
+  await expect(book.locator('.cover-label')).toBeHidden();
+  await expect(book.locator('.title-tail')).toBeVisible();
+  await expect(book.locator('.title-tail')).toHaveText('第二卷');
+  await page.locator('[data-action="home-menu"]').click();
+  await page.locator('[data-action="view:list"]').click();
+  await expect(book.locator('.book-name')).toHaveText(name);
+  expect(await book.locator('.book-name').evaluate(el =>
+    el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
 });

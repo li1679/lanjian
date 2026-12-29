@@ -1,0 +1,3 @@
+.virtual-rows { overflow-anchor: none; }
+.virtual-rows > .virtual-spacer { pointer-events: none; flex-shrink: 0; }
+.virtual-rows > :is(.chapter-swipe, .chapter-row) { height: var(--row-height); flex-shrink: 0; }

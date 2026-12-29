@@ -1,5 +1,7 @@
 import type { Anchor, Chapter, ReadingPosition } from '../../data/schema';
 import { captureAnchor, restoreAnchor } from '../editor/positions';
+import { loadContent } from '../../data/content';
+import { isLoaded, releaseContent, releaseExcept } from '../../data/chapter-info';
 
 type ReaderNode = { section: HTMLElement; body: HTMLElement };
 
@@ -28,6 +30,9 @@ export function mountReader(
   let seekProgress = 0;
   let frame = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let stopped = false;
+  const fetching = new Set<number>();
+  let lastPosition: { index: number; scroll: number; width: number; height: number; anchor: Anchor } | undefined;
 
   const make = (index: number): ReaderNode => {
     const chapter = chapters[index];
@@ -41,11 +46,12 @@ export function mountReader(
     const body = document.createElement('div');
     body.className = 'manuscript';
     body.textContent = text(chapter);
-    body.dataset.placeholder = '本章暂无正文';
+    body.dataset.placeholder = '—';
     section.append(title, body);
     return { section, body };
   };
   const renderRange = (from: number, to: number) => {
+    releaseExcept(chapters.slice(Math.max(0, from - 1), to + 2));
     nodes.clear();
     first = from;
     last = to;
@@ -73,9 +79,25 @@ export function mountReader(
   const percentage = (start: number, length: number) => length
     ? Math.max(0, Math.min(100, Math.round((scroll.scrollTop - start) / length * 100)))
     : seekTop !== undefined ? seekProgress : 0;
+  const ready = (index: number) => {
+    const chapter = chapters[index];
+    if (isLoaded(chapter)) return true;
+    if (!stopped && !fetching.has(index)) {
+      fetching.add(index);
+      void loadContent([chapter]).then(() => {
+        fetching.delete(index);
+        if (!stopped && scroll.isConnected && (index === last + 1 || index === first - 1)) onScroll();
+      }, error => {
+        fetching.delete(index);
+        if (!stopped) notice('章节加载失败：' + String(error));
+      });
+    }
+    return false;
+  };
   const append = () => {
     if (last >= chapters.length - 1) return false;
     const index = last + 1;
+    if (!ready(index)) return false;
     const node = make(index);
     nodes.set(index, node);
     if (end.isConnected) scroll.insertBefore(node.section, end);
@@ -88,6 +110,7 @@ export function mountReader(
     if (first <= 0) return false;
     const before = scroll.scrollHeight;
     const index = first - 1;
+    if (!ready(index)) return false;
     const node = make(index);
     nodes.set(index, node);
     scroll.prepend(node.section);
@@ -103,6 +126,7 @@ export function mountReader(
         const before = scroll.scrollHeight;
         nodes.get(first)!.section.remove();
         nodes.delete(first);
+        releaseContent(chapters[first]);
         first++;
         shift(scroll.scrollHeight - before);
         removed = true;
@@ -111,6 +135,7 @@ export function mountReader(
       if (last - first + 1 > MAX && last > active && tail && top(tail.section) >= scroll.scrollTop + (KEEP + 1) * scroll.clientHeight) {
         tail.section.remove();
         nodes.delete(last);
+        releaseContent(chapters[last]);
         last--;
         end.remove();
         removed = true;
@@ -119,8 +144,12 @@ export function mountReader(
     }
   };
   const fill = () => {
-    while (last < chapters.length - 1 && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < scroll.clientHeight * EDGE) append();
-    while (first > 0 && scroll.scrollTop < scroll.clientHeight * EDGE) prepend();
+    while (last < chapters.length - 1 && scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < scroll.clientHeight * EDGE) {
+      if (!append()) break;
+    }
+    while (first > 0 && scroll.scrollTop < scroll.clientHeight * EDGE) {
+      if (!prepend()) break;
+    }
     trim();
   };
   const syncActive = (): boolean => {
@@ -143,21 +172,20 @@ export function mountReader(
     if (!current) return;
     const { start, length } = limits(active);
     const progress = percentage(start, length);
+    const anchor = captureAnchor(current.body, scroll);
+    lastPosition = { index: active, scroll: scroll.scrollTop, width: scroll.clientWidth, height: scroll.clientHeight, anchor };
     update({
       chapter: active,
       chapterId: chapters[active].id,
       scroll: Math.max(0, scroll.scrollTop - start),
-      anchor: captureAnchor(current.body, scroll),
+      anchor,
     }, progress);
   };
   const onScroll = () => {
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = 0;
-      if (syncActive()) {
-        save();
-        return;
-      }
+      if (syncActive()) return;
       clearTimeout(timer);
       const { start, length } = limits(active);
       update({ chapter: active, chapterId: chapters[active].id, scroll: Math.max(0, scroll.scrollTop - start) }, percentage(start, length));
@@ -200,10 +228,16 @@ export function mountReader(
   return {
     jump,
     body: () => nodes.get(active)!.body,
-    capture: () => ({
-      chapter: active, anchor: captureAnchor(nodes.get(active)!.body, scroll),
-      endpoint: seekTop !== undefined && Math.abs(scroll.scrollTop - seekTop) < 1 && (seekProgress === 0 || seekProgress === 100) ? seekProgress : undefined,
-    }),
+    capture() {
+      const same = lastPosition && lastPosition.index === active && lastPosition.scroll === scroll.scrollTop &&
+        lastPosition.width === scroll.clientWidth && lastPosition.height === scroll.clientHeight;
+      return {
+        chapter: active,
+        anchor: same ? lastPosition!.anchor : captureAnchor(nodes.get(active)!.body, scroll),
+        endpoint: seekTop !== undefined && Math.abs(scroll.scrollTop - seekTop) < 1 &&
+          (seekProgress === 0 || seekProgress === 100) ? seekProgress : undefined,
+      };
+    },
     restore(position: { chapter: number; anchor: Anchor; endpoint?: number }) {
       const target = Math.max(0, Math.min(chapters.length - 1, position.chapter));
       if (position.endpoint !== undefined) { jump(target, position.endpoint); return; }
@@ -215,6 +249,7 @@ export function mountReader(
     },
     save,
     destroy() {
+      stopped = true;
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       frame = 0;

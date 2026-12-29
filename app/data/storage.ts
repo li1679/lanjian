@@ -1,97 +1,106 @@
-import { Capacitor } from '@capacitor/core';
-import { CapacitorSQLite, SQLiteConnection } from '@capacitor-community/sqlite';
+import { Capacitor, registerPlugin } from '@capacitor/core';
 import type { Row } from './schema';
 
 export type { Row } from './schema';
 export interface Storage {
-  read(): Promise<Map<string, string>>;
-  commit(upserts: Row[], deletes: string[]): Promise<void>;
+  /** Full DB only for raw rescue, or fetch a bounded selection of keys. */
+  read(ids?: string[]): Promise<Map<string, string>>;
+  catalog(): Promise<Map<string, string>>;
+  commit(upserts: Iterable<Row>, deletes: string[]): Promise<void>;
+  replace(rows: Iterable<Row>): Promise<void>;
+  canRevert: boolean;
+  revert(): Promise<void>;
 }
 
-export const READ_LIMITS = { maxChars: 1_000_000, maxIds: 500, largeRow: 400_000 };
+// Native commits span multiple acknowledged bridge messages but one SQLite
+// transaction. Neither a giant chapter nor a book becomes one PluginCall.
+type Part = Row & { part: number };
+type Page = { rows: Part[]; more: boolean };
+type Command =
+  | { op: 'open' | 'abort' | 'finish' | 'revert' }
+  | { op: 'begin'; replace: boolean }
+  | { op: 'write'; rows: Part[]; deletes: string[] }
+  | { op: 'read'; catalog: boolean; ids?: string[]; after?: [string, number] };
 
-/** 把行分成若干批：大行单独分片读，其余按总字符数和行数分批。纯函数，便于测试。 */
-export function planReadBatches(index: { id: string; size: number }[], limits = READ_LIMITS) {
-  const batches: string[][] = [];
-  const large: { id: string; size: number }[] = [];
-  let current: string[] = [];
-  let chars = 0;
-  for (const record of index) {
-    if (record.size > limits.largeRow) { large.push(record); continue; }
-    if (current.length && (chars + record.size > limits.maxChars || current.length >= limits.maxIds)) {
-      batches.push(current); current = []; chars = 0;
+const library = registerPlugin<{ transact<T = void>(options: Command): Promise<T> }>('LanjianLibrary');
+const PIECE = 32 * 1024;
+const MESSAGE = 64 * 1024;
+
+export function* writePages(upserts: Iterable<Row>, deletes: string[]) {
+  for (let i = 0; i < deletes.length; i += 256) {
+    yield { rows: [], deletes: deletes.slice(i, i + 256) };
+  }
+  let rows: Part[] = [], size = 0;
+  for (const { id, value } of upserts) {
+    let pos = 0, part = 0;
+    do {
+      let end = Math.min(value.length, pos + PIECE);
+      const last = value.charCodeAt(end - 1);
+      if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
+      const chunk = value.slice(pos, end);
+      const cost = id.length + chunk.length + 48;
+      if (rows.length && size + cost > MESSAGE) {
+        yield { rows, deletes: [] };
+        rows = [];
+        size = 0;
+      }
+      rows.push({ id, part: part++, value: chunk });
+      size += cost;
+      pos = end;
+    } while (pos < value.length);
+  }
+  if (rows.length) yield { rows, deletes: [] };
+}
+
+async function nativeStorage(): Promise<Storage> {
+  const { canRevert } = await library.transact<{ canRevert: boolean }>({ op: 'open' });
+  async function read(catalog: boolean, ids?: string[]) {
+    const result = new Map<string, string>();
+    if (ids && !ids.length) return result;
+    let after: [string, number] | undefined;
+    let parts: string[] = [];
+    let key: string | undefined;
+    for (;;) {
+      const page: Page = await library.transact<Page>({ op: 'read', catalog, ids, after });
+      for (const row of page.rows) {
+        if (key !== row.id) {
+          if (key !== undefined) result.set(key, parts.join(''));
+          key = row.id;
+          parts = [];
+        }
+        if (row.part !== parts.length) throw new Error('书库数据分片不完整：' + row.id);
+        parts.push(row.value);
+      }
+      if (!page.more) break;
+      const end = page.rows.at(-1)!;
+      after = [end.id, end.part];
     }
-    current.push(record.id); chars += record.size;
+    if (key !== undefined) result.set(key, parts.join(''));
+    return result;
   }
-  if (current.length) batches.push(current);
-  return { batches, large };
+  async function write(rows: Iterable<Row>, deletes: string[], replace: boolean) {
+    await library.transact({ op: 'begin', replace });
+    try {
+      for (const page of writePages(rows, deletes)) await library.transact({ op: 'write', ...page });
+      await library.transact({ op: 'finish' });
+    } catch (error) {
+      await library.transact({ op: 'abort' }).catch(reason => console.error('回滚失败', reason));
+      throw error;
+    }
+  }
+  return {
+    canRevert,
+    read: ids => read(false, ids),
+    catalog: () => read(true),
+    commit: (rows, deletes) => write(rows, deletes, false),
+    replace: rows => write(rows, [], true),
+    revert: () => library.transact({ op: 'revert' }),
+  };
 }
 
-/** 按总字符数分批提交；所有 deletes 和 schema 行放在最后一批。只在数据迁移时使用。 */
-export async function commitInBatches(storage: Storage, upserts: Row[], deletes: string[], maxChars = 1_000_000) {
-  const schema = upserts.filter(row => row.id === 'schema');
-  let batch: Row[] = [];
-  let chars = 0;
-  for (const row of upserts) {
-    if (row.id === 'schema') continue;
-    if (batch.length && chars + row.value.length > maxChars) { await storage.commit(batch, []); batch = []; chars = 0; }
-    batch.push(row); chars += row.value.length;
-  }
-  await storage.commit([...batch, ...schema], deletes);
-}
-
-// openStorage() 只打开一次：同一个页面里再调用（例如错误页的"导出原始数据"），拿到的是同一个 Storage。
-let opening: Promise<Storage> | undefined;
-export function openStorage(): Promise<Storage> {
-  opening ??= open().catch(error => { opening = undefined; throw error; });
-  return opening;
-}
-
-async function open(): Promise<Storage> {
-  if (Capacitor.isNativePlatform()) {
-    const connection = new SQLiteConnection(CapacitorSQLite);
-    // location.reload()（恢复备份之后、错误页的"重新读取"）不会关闭原生端的连接，
-    // 直接 createConnection 会报"连接已存在"，所以先对齐两边的连接表，已有连接就直接取用。
-    await connection.checkConnectionsConsistency().catch(() => undefined);
-    const db = (await connection.isConnection('local_editing', false)).result
-      ? await connection.retrieveConnection('local_editing', false)
-      : await connection.createConnection('local_editing', false, 'no-encryption', 1, false);
-    if (!(await db.isDBOpen()).result) await db.open();
-    await db.execute('CREATE TABLE IF NOT EXISTS records (id TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL); PRAGMA user_version=1;');
-    return {
-      async read() {
-        const index = (await db.query('SELECT id, length(value) AS size FROM records')).values as { id: string; size: number }[];
-        const { batches, large } = planReadBatches(index);
-        const rows = new Map<string, string>();
-        for (const ids of batches) {
-          const result = await db.query(`SELECT id, value FROM records WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
-          const values = (result.values ?? []) as Row[];
-          if (values.length !== ids.length) throw new Error('无法读取本地记录');
-          for (const row of values) rows.set(row.id, row.value);
-        }
-        for (const record of large) {
-          // 大行按 131072 个字符分片读取，绑定单次 CursorWindow 的读取上限。
-          const parts: string[] = [];
-          for (let offset = 1; offset <= record.size; offset += 131072) {
-            const result = await db.query('SELECT substr(value, ?, ?) AS part FROM records WHERE id=?', [offset, 131072, record.id]);
-            const part = result.values?.[0]?.part;
-            if (typeof part !== 'string') throw new Error('无法读取本地记录：' + record.id);
-            parts.push(part);
-          }
-          rows.set(record.id, parts.join(''));
-        }
-        return rows;
-      },
-      async commit(upserts, deletes) {
-        const statements = [
-          ...upserts.map(row => ({ statement: 'INSERT INTO records(id,value) VALUES(?,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value', values: [row.id, row.value] })),
-          ...deletes.map(id => ({ statement: 'DELETE FROM records WHERE id=?', values: [id] })),
-        ];
-        if (statements.length) await db.executeSet(statements, true);
-      },
-    };
-  }
-  // Browser preview has a separate local database, never a fallback for native failures.
+// Browser preview has two disjoint key ranges. Swapping the active prefix
+// is atomic. No deep clone of the old library is needed for the recovery point.
+async function previewStorage(): Promise<Storage> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
     const request = indexedDB.open('local-editing-preview', 1);
     request.onupgradeneeded = () => request.result.createObjectStore('records', { keyPath: 'id' });
@@ -99,22 +108,97 @@ async function open(): Promise<Storage> {
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(new Error('数据库升级被其他页面阻挡，请关闭其他预览页'));
   });
-  return {
-    read: () => new Promise<Map<string, string>>((resolve, reject) => {
-      const tx = db.transaction('records', 'readonly');
-      const request = tx.objectStore('records').getAll();
-      tx.oncomplete = () => resolve(new Map((request.result as Row[]).map(row => [row.id, row.value])));
-      tx.onabort = () => reject(tx.error);
-      tx.onerror = () => reject(tx.error);
-    }),
-    commit: (upserts, deletes) => new Promise((resolve, reject) => {
-      const tx = db.transaction('records', 'readwrite');
-      const store = tx.objectStore('records');
-      for (const row of upserts) store.put(row);
-      for (const id of deletes) store.delete(id);
+  const run = (mode: IDBTransactionMode, work: (store: IDBObjectStore) => void) =>
+    new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('records', mode);
       tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error ?? new Error('本地事务未提交'));
       tx.onerror = () => reject(tx.error);
+      try { work(tx.objectStore('records')); }
+      catch (error) { tx.abort(); reject(error); }
+    });
+  let prefix = '', canRevert = false;
+  await run('readonly', store => {
+    const key = store.get('!active');
+    key.onsuccess = () => {
+      canRevert = !!key.result;
+      if (canRevert) prefix = key.result.value;
+    };
+  });
+  const range = (slot: string) => IDBKeyRange.bound(slot + 'a', slot + '~', false, true);
+  // Queue the next small batch while the transaction is active in the
+  // preceding request's success handler. Returning to the event loop between
+  // groups leaves time for frames without weakening all-or-nothing commits.
+  function putRows(store: IDBObjectStore, slot: string, rows: Iterable<Row>) {
+    const source = rows[Symbol.iterator]();
+    function enqueue() {
+      let size = 0;
+      for (let count = 1; ; count++) {
+        const row = source.next();
+        if (row.done) return;
+        const { id, value } = row.value;
+        const request = store.put({ id: slot + id, value });
+        size += value.length;
+        if (count >= 128 || size >= 256 * 1024) {
+          request.onsuccess = enqueue;
+          return;
+        }
+      }
+    }
+    enqueue();
+  }
+  async function read(catalog: boolean, ids?: string[]) {
+    const rows = new Map<string, string>();
+    const slot = prefix;
+    await run('readonly', store => {
+      if (ids) {
+        for (const id of ids) {
+          const request = store.get(slot + id);
+          request.onsuccess = () => { if (request.result) rows.set(id, request.result.value); };
+        }
+        return;
+      }
+      // Do not deserialize even one body during normal startup.
+      const ranges = catalog ? [
+        IDBKeyRange.bound(slot + 'a', slot + 'chapter:', false, true),
+        IDBKeyRange.bound(slot + 'cover;', slot + '~', false, true),
+      ] : [range(slot)];
+      for (const keys of ranges) {
+        const request = store.getAll(keys);
+        request.onsuccess = () => {
+          for (const { id, value } of request.result as Row[]) rows.set(id.slice(slot.length), value);
+        };
+      }
+    });
+    return rows;
+  }
+  async function swap(rows?: Iterable<Row>) {
+    const next = prefix ? '' : '~';
+    await run('readwrite', store => {
+      if (rows) {
+        store.delete(range(next));
+        putRows(store, next, rows);
+      }
+      store.put({ id: '!active', value: next });
+    });
+    prefix = next;
+  }
+  return {
+    read: ids => read(false, ids),
+    catalog: () => read(true),
+    commit: (upserts, deletes) => run('readwrite', store => {
+      for (const id of deletes) store.delete(prefix + id);
+      putRows(store, prefix, upserts);
     }),
+    canRevert,
+    replace: swap,
+    revert: () => swap(),
   };
+}
+
+let opening: Promise<Storage> | undefined;
+export function openStorage(): Promise<Storage> {
+  opening ??= (Capacitor.isNativePlatform() ? nativeStorage() : previewStorage())
+    .catch(error => { opening = undefined; throw error; });
+  return opening;
 }

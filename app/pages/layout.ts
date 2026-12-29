@@ -1,7 +1,7 @@
-import { $ } from '../core/dom';
+import { $, esc } from '../core/dom';
 import { icon, ib, tools } from '../kit/ui';
 import { onLongPress } from '../kit/long-press';
-import { TOOL_IDS } from '../data/schema';
+import { DEFAULT_TOOLBARS, TOOL_IDS } from '../data/schema';
 import type { ActionHandler, Ctx, PageModule } from '../core/context';
 
 // 页面布局编辑（2.8 从 prototype.js 拆出）：工具栏槽位的渲染与选择、增删、重置、完成。
@@ -26,12 +26,17 @@ export function createLayoutPage(ctx: Ctx): PageModule {
   }
 
   function renderLayout() {
-    ctx.app.innerHTML = `<main class="app-shell editor layout-editor"><header class="layout-header">${ib("chevron-left", "完成布局", "finish-layout")}<span>页面布局</span><button class="text-action" data-action="reset-layout">重置</button><button class="text-action" data-action="finish-layout">完成</button></header><div class="layout-top">${layoutToolbar("top")}</div><div class="layout-blank" aria-label="正文预留区域"></div><div class="layout-bottom">${layoutToolbar("bottom")}</div></main>`;
+    const chapter = ctx.chapter();
+    ctx.app.innerHTML = `<main class="app-shell editor layout-editor"><header class="layout-header">${ib("chevron-left", "完成布局", "finish-layout")}<span>页面布局</span><button class="text-action" data-action="reset-layout">重置</button><button class="text-action" data-action="finish-layout">完成</button></header><div class="layout-top">${layoutToolbar("top")}</div><section class="layout-blank" aria-label="版面预览"><h2>${esc(chapter?.name)}</h2><p>${esc(chapter?.body.slice(0, 500))}</p></section><div class="layout-bottom">${layoutToolbar("bottom")}</div></main>`;
     const stopLongPress = onLongPress(ctx.app, '.layout-slots .icon', button => {
       const label = button.getAttribute('aria-label');
       if (label) ctx.toast(label);
     });
     ctx.onDispose(stopLongPress);
+    if (state.activeSlot) {
+      const { where, index } = state.activeSlot;
+      ctx.app.querySelector(`[data-action="slot:${where}:${index}"]`)?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }
   }
 
   function slotPicker(where: 'top' | 'bottom', index: number) {
@@ -42,7 +47,7 @@ export function createLayoutPage(ctx: Ctx): PageModule {
       `<div class="tool-grid">${Object.entries(tools)
         .map(
           ([id, [i, n]]) =>
-            `<button class="tool-item ${current === id ? "chosen-tool" : ""}" data-action="choose-tool:${id}"><span class="tool-bubble">${icon(i)}</span><span>${n}</span>${current === id ? "<small>当前位置</small>" : ""}</button>`,
+            `<button class="tool-item ${current === id ? "chosen-tool" : ""}" data-action="choose-tool:${id}" aria-pressed="${current === id}"><span class="tool-bubble">${icon(i)}</span><span>${n}</span></button>`,
         )
         .join("")}</div>`,
       { className: "tool-picker" },
@@ -52,15 +57,21 @@ export function createLayoutPage(ctx: Ctx): PageModule {
   const actions: Record<string, ActionHandler> = {
     layout: layoutSettings,
     'reset-layout'() {
-      state.toolbars = {
-        top: ["copy", "format", "undo", "redo", "directory", "settings"],
-        bottom: ["keyboard", "find", "top", "bottom", null, null],
-      };
+      ctx.openSheet('重置布局', `<p class="consequence">自定义工具栏将被默认布局替换。</p>
+        <div class="sheet-actions">
+          <button class="text-action" data-action="sheet-back">取消</button>
+          <button class="primary" data-action="confirm-layout-reset">恢复默认</button>
+        </div>`);
+    },
+    'confirm-layout-reset'() {
+      state.toolbars = structuredClone(DEFAULT_TOOLBARS);
+      delete state.activeSlot;
       ctx.closeSheet();
       ctx.render();
     },
     'finish-layout'() {
       state.layout = false;
+      delete state.activeSlot;
       ctx.closeSheet();
       ctx.render();
       $(".editor-scroll").scrollTop = state.layoutScroll ?? 0;

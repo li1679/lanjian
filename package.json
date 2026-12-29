@@ -1,24 +1,29 @@
 {
-  "name": "moye-app",
+  "name": "lanjian",
   "private": true,
-  "version": "1.1.1",
+  "version": "2.2.0",
   "type": "module",
   "scripts": {
+    "engine": "node scripts/engine.mjs",
+    "native": "node scripts/native.mjs",
+    "android:sync": "npm run native && npm run build && cap sync android",
+    "predev": "npm run engine",
+    "prebuild": "npm run engine",
+    "pretypecheck": "npm run engine",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "cap:sync": "npm run build && cap sync",
+    "cap:sync": "npm run android:sync",
     "android": "cap open android",
+    "pretest": "npm run engine",
     "test": "playwright test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@capacitor-community/sqlite": "8.1.1",
     "@capacitor/android": "8.5.2",
     "@capacitor/app": "8.1.1",
     "@capacitor/core": "8.5.2",
     "@capacitor/keyboard": "8.0.5",
-    "lucide": "0.468.0",
     "sortablejs": "1.15.6"
   },
   "devDependencies": {

@@ -30,7 +30,7 @@ test('toRows 与 fromRows 往返一致', () => {
   expect(roundTripped).toEqual(normalizeLibrary(library));
 });
 
-test('migrateRows 把版本 1 的行升级到版本 5', () => {
+test('migrateRows 把版本 1 的行升级到版本 6', () => {
   const rows = new Map<string, string>();
   const put = (id: string, value: unknown) => rows.set(id, JSON.stringify(value));
   put('schema', 1);
@@ -45,7 +45,7 @@ test('migrateRows 把版本 1 的行升级到版本 5', () => {
   put('recovery', []);
 
   const { upserts, deletes } = migrateRows(rows);
-  expect(upserts.at(-1)).toEqual({ id: 'schema', value: '5' });
+  expect(upserts.at(-1)).toEqual({ id: 'schema', value: '6' });
   expect(deletes).toContain('recovery');
   const cover = upserts.find(row => row.id === 'cover:1');
   expect(cover).toBeDefined();
@@ -66,7 +66,7 @@ test('migrateRows 把版本 1 的行升级到版本 5', () => {
   const readingRow = upserts.find(row => row.id === 'reading');
   expect(JSON.parse(readingRow!.value)).not.toHaveProperty('999');
   const readPrefs = JSON.parse(upserts.find(row => row.id === 'readPrefs')!.value);
-  expect(readPrefs).toMatchObject({ fontFamily: '系统默认', tidy: '关', tapPaging: true, keepAwake: true, immersive: false, brightnessAuto: true });
+  expect(readPrefs).toMatchObject({ fontFamily: '宋体', tidy: '关', tapPaging: true, keepAwake: true, immersive: false, brightnessAuto: true });
   expect(readPrefs).not.toHaveProperty('volumePaging');
   const editingRow = upserts.find(row => row.id === 'editing');
   expect(JSON.parse(editingRow!.value)).not.toHaveProperty('nope');
@@ -89,7 +89,7 @@ test('migrateRows 可以重复执行', () => {
   for (const row of first.upserts) rows.set(row.id, row.value);
   for (const id of first.deletes) rows.delete(id);
   const second = migrateRows(rows);
-  expect(second.upserts).toEqual([{ id: 'schema', value: '5' }]);
+  expect(second.upserts).toEqual([{ id: 'schema', value: '6' }]);
   expect(second.deletes).toEqual([]);
 });
 
@@ -117,7 +117,7 @@ test('validateLibrary 能拒绝无效数据', () => {
 test('停用音量键偏好不会进入运行时状态，其他阅读设置保持不变', () => {
   const library = seededLibrary();
   const rows = new Map(toRows(library).map(row => [row.id, row.value]));
-  rows.set('schema', '5');
+  rows.set('schema', '6');
   rows.set('readPrefs', JSON.stringify({ ...library.readPrefs, volumePaging: true, keepAwake: false }));
   const readPrefs = fromRows(rows).library.readPrefs as Record<string, unknown>;
   expect(readPrefs).not.toHaveProperty('volumePaging');

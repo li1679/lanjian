@@ -1,8 +1,8 @@
-# 墨页（moye）最终实施方案
+# 墨页（moye）1.x 实施方案 · 历史归档
 
-> **给执行 AI**：这份文件是唯一的施工依据。要做的事、每个决定、每一步怎么改、怎么验收，都写在这里。按顺序做，不要自己增加需求；遇到方案和代码对不上的地方，按第 0.4 节处理。
+> 本文记录旧版设计，澜笺 2.0 已更换存储、文本内核和视觉系统。当前项目以 [README](../README.md) 和 [架构说明](architecture.md) 为准。
 
-- 仓库：https://github.com/li1679/moye
+- 仓库：https://github.com/li1679/lanjian
 - 依据：`墨页-优化报告-v2.md`，以及用户在 2026-09-26 的决定。用户没定的事项，按报告里的推荐来定，全部列在第 2 节。
 - 本文件在第 0 批会复制进仓库：`docs/implementation-plan.md`。
 
@@ -257,7 +257,7 @@
 
 1. 克隆并切分支：
    ```
-   git clone https://github.com/li1679/moye.git moye
+   git clone https://github.com/li1679/lanjian.git moye
    cd moye
    git checkout -b batch-0-prep
    ```

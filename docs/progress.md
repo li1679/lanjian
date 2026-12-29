@@ -1,4 +1,6 @@
-# 施工进度
+# 墨页 1.x 施工进度（历史记录）
+
+澜笺 2.0 已采用独立包名和新内核。本页的耗时、签名与设备记录仅适用于旧版本，当前实现见 [架构说明](architecture.md)。
 
 ## 性能基线（第 0 批）
 - 书架可见：367 ms
@@ -129,12 +131,12 @@
 - [ ] 真机确认：状态栏、刘海、手势区、沉浸及键盘表现仍需用户手机验收；浏览器和签名检查不替代真机验证。
 
 ## 1.1.0 正式包构建与发布
-- [x] 用户授权构建 Release，并将代码和安装包上传到 https://github.com/li1679/moye。GitHub 已登录 li1679，具备仓库管理权限。
+- [x] 用户授权构建 Release，并将代码和安装包上传到[墨页仓库（现为澜笺）](https://github.com/li1679/lanjian)。GitHub 已登录 li1679，具备仓库管理权限。
 - [x] 发布前严格类型/未使用检查、diff 检查和全量 Playwright 163/163 通过（25.6 秒）；Web build、Capacitor 同步及 JDK 21 下离线 assembleRelease 通过。
 - [x] 最新正式 APK：android/app/build/outputs/apk/release/app-release.apk，18,273,811 bytes；包名 com.localediting.app，versionName 1.1.0，versionCode 10100；SHA-256 `68F7469C8EAED709919BB519A5472099D828DC66A773BF152DF98B4EA94EBAAC`。
 - [x] APK v2 签名验证有效；证书 SHA-256 `5B0D4202614E6DD78F9219393A2FCA784D9F8E9302C01EFFEA2FF1F4FB239073`，与既有正式版一致；密钥和密码文件被 Git 忽略，未进入提交历史。
 - [x] 远端初始化提交与本地最初基线文件树一致；合并时保留远端历史和本地完整实施历史，不强制推送。
-- 发布目标：main 分支及 v1.1.0 标签；安装包作为 GitHub Release 附件上传，不纳入源码仓库。下载入口：https://github.com/li1679/moye/releases/tag/v1.1.0。
+- 发布目标：main 分支及 v1.1.0 标签；安装包作为 GitHub Release 附件上传，不纳入源码仓库。[下载墨页 1.1.0](https://github.com/li1679/lanjian/releases/tag/v1.1.0)。
 - [ ] 真机验收仍待用户确认；自动化、构建及签名检查不能替代设备测试。覆盖安装前先导出完整备份，并离线备份正式密钥与密码文件。
 
 ## TXT 导入精简与自审（本轮验证记录）

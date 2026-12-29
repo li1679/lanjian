@@ -25,11 +25,11 @@ export function needChapter(state: AppState): Chapter {
 export function updateChapters(state: AppState, next: Chapter[], b: Book): void {
   const current = b.chapters[state.chapter];
   const progress = state.reading[b.id];
-  const readingChapter: Chapter | null = progress ? b.chapters[progress.chapter] : null;
+  const readingId = progress && (progress.chapterId ?? b.chapters[progress.chapter]?.id);
   b.chapters = next;
-  state.chapter = Math.max(0, next.indexOf(current));
+  if (state.book === b.id) state.chapter = Math.max(0, next.indexOf(current));
   if (progress) {
-    const index = readingChapter ? next.indexOf(readingChapter) : -1;
+    const index = readingId ? next.findIndex(c => c.id === readingId) : -1;
     state.reading[b.id] = index >= 0 ? { ...progress, chapter: index } : { chapter: Math.min(progress.chapter, Math.max(0, next.length - 1)), scroll: 0 };
   }
 }

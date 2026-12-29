@@ -78,6 +78,7 @@ test('whole-book undo skips chapters edited afterwards', async ({ page }) => {
   await page.locator('[data-action="book:1"]').click();
   await page.getByRole('button', { name: '书籍菜单', exact: true }).click();
   await page.locator('[data-action="format-book"]').click();
+  await page.locator('[data-action="apply-format:book"]').click();
   await page.locator('[data-action="chapter:0"]').click();
   const body = page.getByRole('textbox', { name: '章节正文', exact: true });
   await body.fill('后来改过的正文');

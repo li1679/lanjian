@@ -10,7 +10,7 @@ test.beforeEach(async ({ page }) => {
     win.nativeCalls = [];
     win.failBrightness = false;
     win.Capacitor = {
-      PluginHeaders: [{ name: 'MoyeNative', methods: ['setKeepScreenOn', 'setBrightness', 'setImmersive', 'setTheme'].map(name => ({ name, rtype: 'promise' })) }],
+      PluginHeaders: [{ name: 'LanjianNative', methods: ['setKeepScreenOn', 'setBrightness', 'setImmersive', 'setTheme'].map(name => ({ name, rtype: 'promise' })) }],
       nativePromise(_plugin: string, method: string, options: unknown) {
         win.nativeCalls.push({ method, options });
         return method === 'setBrightness' && win.failBrightness ? Promise.reject(new Error('测试桥接失败')) : Promise.resolve();

@@ -2,19 +2,23 @@ import { Capacitor } from '@capacitor/core';
 import { Keyboard } from '@capacitor/keyboard';
 import { $, $maybe, $$, esc } from '../core/dom';
 import { ib, toolMenu, tools } from '../kit/ui';
+import { motionEnabled } from '../kit/motion';
 import { onLongPress } from '../kit/long-press';
 import { attachFastScroll } from '../kit/fast-scroll';
 import { ChapterHistory, type HistoryHint } from '../features/editor/history';
-import { formatText, replaceText, wordsOf } from '../features/editor/text-tools';
+import { literalMatches, replaceAll } from '../engine';
+import { loadContent } from '../data/content';
+import { knownWords, rememberWords } from '../data/chapter-info';
+import { countWords, formatText, replaceText, wordsOf } from '../features/editor/text-tools';
 import { extractInputEdit, type InputEdit } from '../features/editor/input-session';
 import { createWordCountClient, type WordCountClient } from '../features/editor/word-count';
-import { editorText, editorTextPoint } from '../features/editor/dom-text';
+import { editorText, editorTextPoint, needsBulkLayout, writeManuscript } from '../features/editor/dom-text';
 import { captureAnchor, restoreAnchor, captureSelection, restoreSelection } from '../features/editor/positions';
 import { rememberBookChange } from '../features/editor/book-undo';
 import { saveNow } from '../data/autosave';
 import { applyAppearance } from '../features/appearance';
 import { openDirectory } from '../features/directory';
-import { needBook, needChapter } from '../core/library';
+import { needBook, needChapter, updateChapters } from '../core/library';
 import type { Chapter, Prefs, ToolId } from '../data/schema';
 import { presets } from '../ui/settings';
 import type { ActionHandler, Ctx, PageModule } from '../core/context';
@@ -28,7 +32,6 @@ type EditorHelpers = {
 
 type EditorModule = PageModule & {
   editor: Ctx['editor'];
-  resetHistory(id?: string | null): void;
   applyFormat(all?: boolean): Promise<void>;
 };
 
@@ -45,7 +48,6 @@ function isLineType(value: string): value is Prefs['lineType'] {
 export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule {
   const state = ctx.state;
   const history = new ChapterHistory();
-  let historyChapterId: string | null = null;
   let composition: Composition | null = null;
   let disposeEditor: (() => void) | null = null;
   let pendingInput: PendingInput | null = null;
@@ -86,12 +88,6 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     });
   }
 
-  function resetHistory(id: string | null = null) {
-    if (historyChapterId === id) return;
-    history.clear();
-    historyChapterId = id;
-  }
-
   function scheduleWordCount(value: string) {
     const revision = ++wordCountRevision;
     const target = ctx.chapter();
@@ -100,7 +96,10 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     wordCountTimer = setTimeout(() => {
       wordCountClient ??= createWordCountClient();
       wordCountClient.count(value).then(result => {
-        if (result !== null && revision === wordCountRevision && ctx.chapter() === target && label?.isConnected) label.textContent = String(result);
+        if (result !== null && revision === wordCountRevision && ctx.chapter() === target && target && label?.isConnected) {
+          rememberWords(target, result);
+          label.textContent = String(result);
+        }
       }).catch(() => {
         if (revision === wordCountRevision && label?.isConnected) label.textContent = '—';
       });
@@ -127,12 +126,14 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
 
   function commitBody(value: string, target?: Chapter) {
     const t = target ?? needChapter(state);
-    if (state.page === 'editor' && t === ctx.chapter()) history.record(t, 'body', t.body, value);
+    const editing = state.page === 'editor' && t === ctx.chapter();
+    if (editing) history.record(t, 'body', t.body, value);
+    else history.discard(t.id);
     t.body = value;
+    if (!editing) return;
     updateHistoryTools();
-    if (t !== ctx.chapter()) return;
     const m = $(".manuscript");
-    if (m) m.textContent = value;
+    if (m) writeManuscript(m, value);
     scheduleWordCount(value);
   }
 
@@ -144,8 +145,8 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     const selector = options.selector ?? '.manuscript';
     const element = state.page === 'reader' && selector === '.manuscript' ? ctx.reader.session()?.body() : $(selector);
     if (!element?.firstChild) return;
-    const start = editorTextPoint(element, Math.min(offset, editorText(element).length));
-    const end = editorTextPoint(element, Math.min(offset + length, editorText(element).length));
+    const start = editorTextPoint(element, Math.max(0, offset));
+    const end = length ? editorTextPoint(element, Math.max(0, offset + length)) : start;
     if (!start || !end) return;
     const range = document.createRange();
     range.setStart(start.node, start.offset);
@@ -178,11 +179,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     findOffsets = [];
     if (query) {
       const body = needChapter(state).body;
-      let offset = 0;
-      while (findOffsets.length < 5000 && (offset = body.indexOf(query, offset)) >= 0) {
-        findOffsets.push(offset);
-        offset += Math.max(1, query.length);
-      }
+      findOffsets = Array.from(literalMatches(body, query, 0, 5000, false).offsets);
     }
     if (reset) {
       const after = findOffsets.findIndex(offset => offset >= findStartOffset);
@@ -233,7 +230,12 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     const targets = all ? needBook(state).chapters : [needChapter(state)];
     pendingFormat = targets.map(c => ({ chapter: c, before: c.body, after: formatText(c.body, state.prefs) })).filter(change => change.before !== change.after);
     if (!pendingFormat.length) { ctx.closeSheet(); return; }
-    await ctx.action('apply-format:' + (all ? 'book' : 'chapter'));
+    if (!all) { await ctx.action('apply-format:chapter'); return; }
+    ctx.openSheet('全书排版', `<p class="consequence">将改写 ${pendingFormat.length} 章的正文排版，离开本书后不可撤销。</p>
+      <div class="sheet-actions">
+        <button class="text-action" data-action="sheet-back">取消</button>
+        <button class="primary" data-action="apply-format:book">应用排版</button>
+      </div>`);
   }
 
   async function applyReplace(_arg?: string, _arg2?: string, _arg3?: string, raw?: string) {
@@ -249,11 +251,29 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     const target = kind === 'replace-one' ? targets.find(c => c.id === hit?.chapterId) : needChapter(state);
     if (kind === 'replace' && scope === 'book') {
       const replacement = $<HTMLInputElement>('#replacement').value;
-      pendingReplace = targets.filter(c => c.body.includes(q)).map(c => ({ chapter: c, before: c.body, after: replaceText(c.body, q, replacement) })).filter(change => change.before !== change.after);
+      const field = $<HTMLInputElement>('#query');
+      await loadContent(targets);
+      if (!field.isConnected || field.value !== q || field.dataset.scope !== scope || $<HTMLInputElement>('#replacement').value !== replacement) return;
+      pendingReplace = [];
+      let total = 0;
+      for (const chapter of targets) {
+        const before = chapter.body;
+        const { text: after, count } = replaceAll(before, q, replacement);
+        if (before === after) continue;
+        total += count;
+        pendingReplace.push({ chapter, before, after });
+      }
       if (!pendingReplace.length) { ctx.toast('没有需要替换的内容'); return; }
-      const total = pendingReplace.reduce((sum, change) => sum + change.before.split(q).length - 1, 0);
-      ctx.openSheet('全书替换确认', `<p class="hint">将修改 ${pendingReplace.length} 章、${total} 处匹配。离开这本书之前，可以在书籍菜单里撤销。</p><div class="setting-label">查找文字</div><pre class="text-preview">${esc(q)}</pre><div class="setting-label">替换为</div><pre class="text-preview">${esc(replacement || '（删除匹配文字）')}</pre><button class="primary" data-action="confirm-book-replace">确认全书替换</button>`);
+      const sample = pendingReplace[0];
+      const at = sample.before.indexOf(q);
+      const excerpt = (text: string, span: number) => esc(text.slice(Math.max(0, at - 20), at + Math.min(150, span) + 30));
+      ctx.openSheet('全书替换确认', `<p class="hint">将修改 ${pendingReplace.length} 章、${total} 处匹配。离开本书后不可撤销。</p><div class="setting-label">查找文字</div><pre class="text-preview">${esc(q)}</pre><div class="setting-label">替换为</div><pre class="text-preview">${esc(replacement || '（删除匹配文字）')}</pre><div class="setting-label">首处预览 · ${esc(sample.chapter.name)}</div><pre class="text-preview">${excerpt(sample.before, q.length)} → ${excerpt(sample.after, replacement.length)}</pre><button class="primary" data-action="confirm-book-replace">确认全书替换</button>`);
       return;
+    }
+    if (target && scope === 'book') {
+      const input = $<HTMLInputElement>('#query');
+      await loadContent([target]);
+      if (!input.isConnected || input.value !== q) return;
     }
     if (!target?.body.includes(q)) {
       ctx.toast("没有匹配文本，请等待搜索完成");
@@ -264,13 +284,15 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     commitBody(nextText, target);
     helpers.afterReplace();
     await saveNow(state);
-    ctx.toast(kind === 'replace-one' ? '已替换这一处，可撤销' : '已替换本章全部匹配，可撤销');
+    ctx.toast(kind === 'replace-one' ? '已替换 1 处' : '本章已替换');
   }
   function insertChapterAfter() {
     const b = needBook(state);
     const index = state.chapter + 1;
     const name = `第${index + 1}章`;
-    b.chapters.splice(index, 0, { id: crypto.randomUUID(), name, body: '' });
+    const chapters = [...b.chapters];
+    chapters.splice(index, 0, { id: crypto.randomUUID(), name, body: '' });
+    updateChapters(state, chapters, b);
     ctx.closeSheet();
     ctx.dispose();
     state.chapter = index;
@@ -286,34 +308,38 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
       void ctx.action('chapters').catch(error => ctx.toast(String(error)));
       return;
     }
-    resetHistory(c.id);
-    ctx.app.innerHTML = `<main class="app-shell editor "><header class="topbar">${ib("chevron-left", "返回目录", "chapters")}<div class="editor-tools">${toolbar("top")}</div>${ib("ellipsis-vertical", "更多工具", "editor-menu")}</header><section class="editor-scroll" ><span class="word-count"><span class="save-dot" data-state="saved" aria-hidden="true"></span>本章字数 <span id="word-value">${wordsOf(c)}</span></span><h1 class="editor-heading" contenteditable="true" role="textbox" aria-label="章节标题">${esc(c.name)}</h1><div class="manuscript" contenteditable="true" role="textbox" aria-label="章节正文" aria-multiline="true" data-placeholder="请输入正文">${esc(c.body)}</div></section><footer class="editor-bottom">${toolbar("bottom")}</footer></main>`;
+    const bookId = needBook(state).id;
+    ctx.app.innerHTML = `<main class="app-shell editor "><header class="topbar">${ib("chevron-left", "返回目录", "chapters")}<div class="editor-tools">${toolbar("top")}</div>${ib("ellipsis", "更多工具", "editor-menu")}</header><section class="editor-scroll" ><span class="word-count"><span class="save-dot" data-state="saved" aria-hidden="true"></span><span id="word-value">${wordsOf(c)}</span> 字</span><h1 class="editor-heading" contenteditable="true" role="textbox" aria-label="章节标题">${esc(c.name)}</h1><div class="manuscript" contenteditable="true" role="textbox" aria-label="章节正文" aria-multiline="true" data-placeholder="正文"></div></section><footer class="editor-bottom">${toolbar("bottom")}</footer></main>`;
     const saveDot = $<HTMLElement>('.save-dot');
     const updateSaveDot = (event: Event) => {
       if (event instanceof CustomEvent && ['dirty', 'saving', 'saved', 'failed'].includes(event.detail)) saveDot.dataset.state = event.detail;
     };
-    document.addEventListener('moye:save-state', updateSaveDot);
-    ctx.onDispose(() => document.removeEventListener('moye:save-state', updateSaveDot));
+    document.addEventListener('lanjian:save-state', updateSaveDot);
+    ctx.onDispose(() => document.removeEventListener('lanjian:save-state', updateSaveDot));
     applyAppearance(ctx);
     updateHistoryTools();
     installToolbarInteractions();
-    $(".manuscript").textContent = c.body;
-    $(".manuscript").setAttribute('contenteditable', 'plaintext-only');
+    const manuscript = $('.manuscript');
+    manuscript.setAttribute('contenteditable', 'plaintext-only');
+    writeManuscript(manuscript, c.body);
     const scroll = $(".editor-scroll");
     $(".editor-heading").setAttribute('contenteditable', 'plaintext-only');
     ctx.onDispose(attachFastScroll(scroll));
-    const body = $(".manuscript"), title = $(".editor-heading");
+    const body = manuscript, title = $(".editor-heading");
     const previous = state.editing[c.id];
-    scroll.scrollTop = previous?.scroll || 0;
+    if (previous?.scroll) scroll.scrollTop = previous.scroll;
     if (previous?.anchor) restoreAnchor(body, scroll, previous.anchor);
     let position = previous?.selection;
     if (position) restoreSelection(position.field === 'name' ? title : body, position);
     const capture = () => {
+      if (state.writing?.chapterId !== c.id || state.writing.bookId !== bookId) {
+        state.writing = { bookId, chapterId: c.id };
+      }
       const selected = captureSelection(body, 'body') || captureSelection(title, 'name');
       if (selected) position = selected;
       state.editing[c.id] = {
         scroll: scroll.scrollTop, selection: position,
-        anchor: body.firstChild?.nodeType === Node.TEXT_NODE && body.childNodes.length === 1 ? captureAnchor(body, scroll) : undefined,
+        anchor: body.firstChild && !body.querySelector('div, p, br') ? captureAnchor(body, scroll) : undefined,
       };
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -328,6 +354,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
       document.removeEventListener('visibilitychange', capture);
     };
     ctx.onDispose(() => {
+      finishComposition();
       pendingInput = null;
       clearTimeout(wordCountTimer);
       clearTimeout(findTimer);
@@ -341,16 +368,21 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     ctx.onDispose(() => { disposeEditor?.(); disposeEditor = null; });
   }
 
+  function finishComposition() {
+    if (!composition) return;
+    const { target, field, before } = composition;
+    history.record(target, field, before, target[field]);
+    composition = null;
+    updateHistoryTools();
+  }
+
   // 编辑器的输入监听：组合输入、快捷键撤销、输入历史与字数、偏好开关。
   function install() {
-    function finishComposition() {
-      if (!composition) return;
-      const { target, field, before } = composition;
-      history.record(target, field, before, target[field]);
-      composition = null;
-      updateHistoryTools();
-    }
-
+    ctx.sheet.addEventListener('close', () => {
+      if (ctx.sheet.open) return;
+      pendingReplace = null;
+      pendingFormat = null;
+    });
     document.addEventListener('compositionstart', (event) => {
       pendingInput = null;
       if (!(event.target instanceof HTMLElement)) return;
@@ -436,9 +468,29 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
           hint = { offset, before: removed, after: value.slice(offset, offset + insertedLength) };
         }
         if (!composition) history.record(target, field, before, value, hint);
+        const oldCount = knownWords(target);
         target[field] = value;
         if (field === 'body') {
-          scheduleWordCount(value);
+          const input = e instanceof InputEvent ? e : null;
+          const inserted = hint?.after.length ?? input?.data?.length ?? value.length - before.length;
+          if (!composition && !input?.isComposing && needsBulkLayout(value.length, inserted)) {
+            // Let the WebView handle paste and newline conversion first. Save
+            // the actual caret, not an offset guessed from clipboard bytes.
+            const caret = captureSelection(el, 'body');
+            writeManuscript(el, value);
+            if (caret) restoreSelection(el, caret);
+          }
+          // The browser confirmed the exact change. Only the splice boundaries
+          // can change surrogate pairing, so use full recount for those or IME.
+          const splitPair = hint && (/[\ud800-\udbff]/.test(before.charAt(hint.offset - 1)) ||
+            /[\udc00-\udfff]/.test(before.charAt(hint.offset + hint.before.length)));
+          if (hint && !splitPair && oldCount !== undefined && hint.before.length + hint.after.length < 2048) {
+            clearTimeout(wordCountTimer);
+            wordCountRevision++;
+            const count = oldCount + countWords(hint.after) - countWords(hint.before);
+            rememberWords(target, count);
+            $('#word-value').textContent = String(count);
+          } else scheduleWordCount(value);
           if ($maybe('.find-bar', ctx.app)) scheduleFind(false);
         }
         updateHistoryTools();
@@ -497,7 +549,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
         ctx.render();
         ctx.reader.session()?.restore(readingPosition);
       } else applyAppearance(ctx);
-      ctx.settings.syncPreferenceControls();
+      ctx.settings.syncPreferenceControls(arg);
     },
     'theme-preset': applyThemePreset,
     'read-preset': applyThemePreset,
@@ -548,7 +600,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
         const scroll = $('.editor-scroll');
         scroll.scrollTo({
           top: arg === "top" ? 0 : scroll.scrollHeight,
-          behavior: "smooth",
+          behavior: motionEnabled() ? "smooth" : "auto",
         });
         return;
       }
@@ -572,7 +624,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
           ctx.toast(arg === "undo" ? "没有可撤销的操作" : "没有可重做的操作");
           return;
         }
-        $(".manuscript").textContent = needChapter(state).body;
+        if (edit.field === 'body') writeManuscript($(".manuscript"), needChapter(state).body);
         $(".editor-heading").textContent = needChapter(state).name;
         scheduleWordCount(needChapter(state).body);
         updateHistoryTools();
@@ -610,7 +662,11 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
       const changes = pendingReplace;
       if (!changes?.length) return;
       if (changes.some(change => change.chapter.body !== change.before)) throw new Error('正文已变化，请重新预览替换');
-      for (const change of changes) commitBody(change.after, change.chapter);
+      const current = ctx.chapter();
+      for (const change of changes) {
+        if (current === change.chapter) commitBody(change.after, current);
+        else { history.discard(change.chapter.id); change.chapter.body = change.after; }
+      }
       rememberBookChange({ bookId: needBook(state).id, label: '全书替换', changes: changes.map(({ chapter, before, after }) => ({ chapterId: chapter.id, before, after })) });
       pendingReplace = null;
       ctx.closeSheet();
@@ -624,7 +680,10 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
       const changes = pendingFormat;
       if (!changes?.length) return;
       if (changes.some(change => change.chapter.body !== change.before)) throw new Error('正文已变化，请重新预览排版');
-      for (const change of changes) commitBody(change.after, change.chapter);
+      for (const change of changes) {
+        if (arg === 'book') { history.discard(change.chapter.id); change.chapter.body = change.after; }
+        else commitBody(change.after, change.chapter);
+      }
       if (arg === 'book') rememberBookChange({ bookId: needBook(state).id, label: '全书排版', changes: changes.map(({ chapter, before, after }) => ({ chapterId: chapter.id, before, after })) });
       pendingFormat = null;
       ctx.closeSheet();
@@ -638,7 +697,6 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     render,
     install,
     editor: { commitBody, locateText },
-    resetHistory,
     applyFormat,
   };
 }

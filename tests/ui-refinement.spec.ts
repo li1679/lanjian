@@ -10,10 +10,10 @@ async function openEditor(page: Page) {
   await page.locator('[data-action="chapter:0"]').click();
 }
 
-test.describe('墨页 UI refinement', () => {
+test.describe('澜笺 UI refinement', () => {
   test('uses the new product name and keeps compact controls tappable', async ({ page }) => {
     await page.goto('/');
-    await expect(page).toHaveTitle('墨页');
+    await expect(page).toHaveTitle('澜笺');
 
     await page.setViewportSize({ width: 360, height: 740 });
     const controls = page.locator('.icon, .chapter-step, .reader-bottom button, .steps button');
@@ -37,37 +37,33 @@ test.describe('墨页 UI refinement', () => {
     }
   });
 
-  test('uses full-width navigation and paper-ink sheet controls', async ({ page }) => {
+  test('a quiet navigation bar spans the screen and the primary action uses solid ink', async ({ page }) => {
     await page.setViewportSize({ width: 360, height: 740 });
     await page.goto('/');
     const nav = page.locator('.bottom-nav');
     const navBox = (await nav.boundingBox())!;
     expect(navBox.x).toBe(0);
     expect(navBox.width).toBe(360);
-    const indicator = await page.locator('.bottom-nav button.active').evaluate(button => {
-      const style = getComputedStyle(button, '::before');
-      return { width: style.width, height: style.height, color: style.backgroundColor };
-    });
-    expect(indicator).toEqual({ width: '24px', height: '2px', color: 'rgb(179, 58, 46)' });
+    await expect(nav.locator('.nav-lens')).toBeVisible();
 
     await page.locator('[data-action="new-book"]').click();
     const sheet = page.locator('#sheet');
-    await expect(sheet).toHaveCSS('background-color', 'rgb(246, 241, 231)');
-    expect(await sheet.evaluate(el => getComputedStyle(el, '::before').display)).toBe('none');
-    await expect(sheet.locator('.primary')).toHaveCSS('background-color', 'rgb(31, 29, 26)');
-    await expect(sheet.locator('.primary')).toHaveCSS('color', 'rgb(246, 241, 231)');
+    expect(await sheet.evaluate(el => getComputedStyle(el).getPropertyValue('--theme-paper').trim())).toBe('#fafbfc');
+    await expect(sheet).toHaveCSS('color', 'rgb(25, 28, 32)');
+    await expect(sheet.locator('.primary')).toHaveCSS('background-color', 'rgb(28, 31, 35)');
+    await expect(sheet.locator('.primary')).toHaveCSS('color', 'rgb(255, 255, 255)');
   });
 
   test('system dark mode does not override the selected application theme', async ({ page }) => {
     await page.emulateMedia({ colorScheme: 'dark' });
     await page.goto('/');
-    await expect(page.locator('.home')).toHaveCSS('background-color', 'rgb(246, 241, 231)');
+    await expect(page.locator('.home')).toHaveCSS('background-color', 'rgb(250, 251, 252)');
   });
 
-  test('serves the generated Moye seal as the favicon', async ({ page, request }) => {
+  test('serves the Lanjian ink swallow as the favicon', async ({ page, request }) => {
     await page.goto('/');
-    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/brand/moye.svg');
-    const response = await request.get('/brand/moye.svg');
+    await expect(page.locator('link[rel="icon"]')).toHaveAttribute('href', '/brand/lanjian.svg');
+    const response = await request.get('/brand/lanjian.svg');
     expect(response.ok()).toBe(true);
     expect(await response.text()).toContain('viewBox="0 0 108 108"');
   });
@@ -114,9 +110,8 @@ test.describe('墨页 UI refinement', () => {
     await page.goto('/');
     await page.locator('[data-action="tab:me"]').click();
     await page.locator('[data-action="about"]').click();
-    await expect(page.locator('.sheet-content')).toContainText(`墨页 ${version}`);
-    await expect(page.locator('.sheet-content')).toContainText('本地阅读，随心改文');
-    await expect(page.locator('.sheet-content')).toContainText('所有数据只保存在本机，不联网。');
+    await expect(page.locator('.sheet-content')).toContainText(`澜笺 ${version}`);
+    await expect(page.locator('.sheet-content')).toContainText('仅本机存储');
   });
 
   test('uses the revised book and display wording and focuses title search', async ({ page }) => {
@@ -139,7 +134,8 @@ test.describe('墨页 UI refinement', () => {
     await expect(page.locator('.bottom-nav span')).toHaveText(['写作', '阅读', '设置']);
     await page.locator('[data-action="tab:me"]').click();
     await expect(page.locator('.topbar h1')).toHaveText('设置');
-    await expect(page.locator('.profile-intro h2')).toHaveText(`墨页 ${version}`);
+    await expect(page.locator('.profile-intro')).toHaveCount(0);
+    await expect(page.getByRole('group', { name: '配色预设' }).getByRole('button')).toHaveCount(5);
     await expect(page.locator('[data-action="import"]')).toHaveCount(0);
     for (const action of ['backup', 'cache', 'about']) {
       await expect(page.locator(`[data-action="${action}"]`)).toBeVisible();
@@ -170,14 +166,15 @@ test.describe('墨页 UI refinement', () => {
     await expect(page.locator('#query')).toHaveValue('雨停');
   });
 
-  test('groups display settings into four tabs with a formatting-rules notice', async ({ page }) => {
+  test('groups display settings into four tabs with direct controls and no tutorial', async ({ page }) => {
     await openEditor(page);
     await page.locator('[data-action="tool:settings"]').click();
     await expect(page.locator('.sheet-tabs [role="tab"]')).toHaveText(['版面', '字体', '主题', '排版规则']);
     await expect(page.locator('[data-action="chapter-search"]')).toHaveCount(0);
     await expect(page.locator('[data-action="export"]')).toHaveCount(0);
     await page.locator('[data-action="settings:排版规则"]').click();
-    await expect(page.locator('.sheet-content')).toContainText('以下规则只在点“一键排版”时使用，不会改变当前显示。');
+    await expect(page.getByRole('checkbox', { name: '段落缩进' })).toBeVisible();
+    await expect(page.locator('.sheet-content .hint')).toHaveCount(0);
   });
 
   test('reader settings synchronize typography and shared custom colors independently', async ({ page }) => {

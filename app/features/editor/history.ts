@@ -4,7 +4,7 @@ import type { Chapter } from '../../data/schema';
 type EditableChapter = Pick<Chapter, 'id' | 'name' | 'body'>;
 type Field = 'name' | 'body';
 type Edit = { field: Field; offset: number; before: string; after: string; sequence: number };
-type History = { undo: Edit[]; redo: Edit[] };
+type History = { id: string; undo: Edit[]; redo: Edit[] };
 export type HistoryHint = { offset: number; before: string; after: string };
 
 const HISTORY_LIMIT = 100;
@@ -20,17 +20,22 @@ export class ChapterHistory {
     return !!(chapter.id && this.histories.get(chapter.id)?.[direction].length);
   }
 
-  /** 离开当前章时清空全部撤销记录（D-02）。 */
-  clear() {
-    this.histories.clear();
-    this.active.clear();
-    this.bytes = 0;
+  /** A bulk operation replaces this chapter outside its edit chain. Other
+   * chapters retain their undo/redo history for the lifetime of the app. */
+  discard(id: string) {
+    const history = this.histories.get(id);
+    if (!history) return;
+    for (const edit of [...history.undo, ...history.redo]) {
+      this.bytes -= this.size(edit);
+      this.active.delete(edit);
+    }
+    this.histories.delete(id);
   }
 
   private get(chapter: EditableChapter) {
     chapter.id ??= crypto.randomUUID();
     let history = this.histories.get(chapter.id);
-    if (!history) { history = { undo: [], redo: [] }; this.histories.set(chapter.id, history); }
+    if (!history) { history = { id: chapter.id, undo: [], redo: [] }; this.histories.set(chapter.id, history); }
     return history;
   }
 
@@ -62,7 +67,13 @@ export class ChapterHistory {
       while (endBefore > start && endAfter > start && before[endBefore - 1] === after[endAfter - 1]) { endBefore--; endAfter--; }
     }
     const history = this.get(chapter);
-    const edit = { field, offset: start, before: before.slice(start, endBefore), after: after.slice(start, endAfter), sequence: ++this.sequence };
+    // Small undo fragments must not retain a much larger parent string.
+    const delta = (value: string, end: number) => {
+      const slice = value.slice(start, end);
+      return value.length > 32768 && slice.length > 12 && slice.length < value.length / 4
+        ? structuredClone(slice) : slice;
+    };
+    const edit = { field, offset: start, before: delta(before, endBefore), after: delta(after, endAfter), sequence: ++this.sequence };
     this.clearRedo(history);
     history.undo.push(edit);
     this.active.set(edit, history);
@@ -80,24 +91,30 @@ export class ChapterHistory {
   }
 
   private trim() {
-    while (this.bytes > HISTORY_BYTES_LIMIT) {
+    // Bound object overhead as well as the text budget across many chapters.
+    while (this.bytes > HISTORY_BYTES_LIMIT || this.active.size > 2000) {
       const oldest = this.active.entries().next().value;
       if (!oldest) break;
       const [edit, history] = oldest;
       // Dropping a redo prerequisite invalidates the subsequent redo chain.
       if (!this.remove(edit, history.undo)) this.clearRedo(history);
+      if (!history.undo.length && !history.redo.length) this.histories.delete(history.id);
     }
   }
 
   apply(chapter: EditableChapter, direction: 'undo' | 'redo'): { field: Field; offset: number } | null {
-    const history = this.get(chapter);
+    const history = this.histories.get(chapter.id);
+    if (!history) return null;
     const from = history[direction];
     const edit = from.at(-1);
     if (!edit) return null;
     const expected = direction === 'undo' ? edit.after : edit.before;
     const replacement = direction === 'undo' ? edit.before : edit.after;
     const value = chapter[edit.field];
-    if (value.slice(edit.offset, edit.offset + expected.length) !== expected) throw new Error('正文已发生其他修改，无法应用这条撤销记录');
+    if (edit.offset > value.length || value.slice(edit.offset, edit.offset + expected.length) !== expected) {
+      this.discard(chapter.id);
+      throw new Error('正文已发生其他修改，无法应用这条撤销记录');
+    }
     chapter[edit.field] = value.slice(0, edit.offset) + replacement + value.slice(edit.offset + expected.length);
     from.pop();
     history[direction === 'undo' ? 'redo' : 'undo'].push(edit);

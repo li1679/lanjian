@@ -58,6 +58,7 @@ test('imported spaced headings appear only in chapter title, including after rel
   await expect(page.locator('#txt-confirm')).toBeEnabled();
   await expect(page.locator('#txt-summary')).toContainText('2 章');
   await page.locator('#txt-confirm').click();
+  await expect(page.locator('#txt-import-form')).toBeHidden();
   await expect(page.locator('.books')).toBeVisible();
   await page.reload();
   await toShelf(page);
@@ -129,6 +130,7 @@ test('import confirms persisted book, reloads and exports unchanged bytes', asyn
   await expect(page.locator('#txt-summary')).toContainText('4 章');
   await page.screenshot({ path: 'test-results/txt-import.png' });
   await page.locator('#txt-confirm').click();
+  await expect(page.locator('#txt-import-form')).toBeHidden();
   await expect(page.locator('.books')).toBeVisible();
   await page.reload();
   await toShelf(page);
@@ -161,6 +163,7 @@ test('import fails atomically and can retry without creating duplicates', async 
   await page.locator('#txt-confirm').click();
   await expect(page.locator('#txt-error')).toContainText('导入未保存');
   await page.locator('#txt-confirm').click();
+  await expect(page.locator('#txt-import-form')).toBeHidden();
   await expect(page.locator('.books')).toBeVisible();
   await page.reload();
   await toShelf(page);
@@ -175,6 +178,7 @@ test('five MB import persists and exports complete text after reload', async ({ 
   await expect(page.locator('#txt-confirm')).toBeEnabled();
   await expect(page.locator('#txt-summary')).toContainText('1 章');
   await page.locator('#txt-confirm').click();
+  await expect(page.locator('#txt-import-form')).toBeHidden();
   await expect(page.locator('.books')).toBeVisible();
   await page.reload();
   await toShelf(page);
@@ -195,6 +199,7 @@ test('duplicate file requires explicit choice and both imports stay on the shelf
   };
   await selectFile();
   await page.locator('#txt-confirm').click();
+  await expect(page.locator('#txt-import-form')).toBeHidden();
   await expect(page.locator('.books')).toBeVisible();
   await page.reload();
   await toShelf(page);
@@ -203,6 +208,7 @@ test('duplicate file requires explicit choice and both imports stay on the shelf
   await expect(page.locator('#txt-error')).toContainText('此文件已经导入');
   await page.locator('#txt-duplicate').check();
   await page.locator('#txt-confirm').click();
+  await expect(page.locator('#txt-import-form')).toBeHidden();
   await expect(page.locator('.books')).toBeVisible();
   await page.reload();
   await toShelf(page);
