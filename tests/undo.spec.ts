@@ -47,6 +47,7 @@ test('deleted book positions are removed', async ({ page }) => {
   await page.getByRole('button', { name: '书籍菜单', exact: true }).click();
   await page.locator('[data-action="delete-book"]').click();
   await page.locator('[data-action="confirm-book"]').click();
+  await expect(page.locator('#notice')).toContainText('已删除《雨停之后》');
   await expect(page.locator('.save-status')).toHaveText('已保存');
   const reading = await page.evaluate(() => new Promise<Record<string, unknown>>(resolve => {
     const req = indexedDB.open('local-editing-preview');

@@ -116,14 +116,15 @@ test('new next chapter is inserted immediately after the current chapter', async
   await expect(page.locator('.book-feature')).toContainText('旧书店');
 });
 
-test('opening and closing the book menu keeps chapter svg nodes', async ({ page }) => {
+test('opening and closing the book menu keeps the chapter row and toolbar icon nodes', async ({ page }) => {
   await page.goto('/');
   await page.locator('[data-action="book:1"]').click();
-  const first = page.locator('.chapter-list .chapter-row svg').first();
-  const node = await first.elementHandle();
+  const first = await page.locator('.chapter-list .chapter-row').first().elementHandle();
+  const icon = await page.locator('.chapter-toolbar [data-action="manage-chapters"] svg').elementHandle();
   await page.getByRole('button', { name: '书籍菜单', exact: true }).click();
   await page.getByRole('button', { name: '关闭', exact: true }).click();
-  expect(await node!.evaluate(svg => svg === document.querySelector('.chapter-list .chapter-row svg'))).toBe(true);
+  expect(await first!.evaluate(row => row === document.querySelector('.chapter-list .chapter-row'))).toBe(true);
+  expect(await icon!.evaluate(svg => svg === document.querySelector('.chapter-toolbar [data-action="manage-chapters"] svg'))).toBe(true);
 });
 
 test('chapter swipe reveals deletion, cancel preserves and confirm deletes', async ({ page }) => {

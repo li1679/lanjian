@@ -47,9 +47,11 @@ test('failed save leaves text intact and retry persists it', async ({ page }) =>
   const body = page.getByRole('textbox', { name: '章节正文', exact: true });
   await body.fill('保存失败后保留的正文');
   await expect(page.locator('.save-status')).toHaveText('保存失败 · 点击重试');
+  await expect(page.locator('.save-dot')).toHaveAttribute('data-state', 'failed');
   await expect(body).toHaveText('保存失败后保留的正文');
   await page.locator('.save-status').click();
   await saved(page);
+  await expect(page.locator('.save-dot')).toHaveAttribute('data-state', 'saved');
   await page.reload();
   await toShelf(page);
   await openChapter(page);
@@ -78,6 +80,8 @@ test('chapter selection survives reorder and deletion stays deleted', async ({ p
   await expect(page.locator('[data-action="select-chapter:1"]')).toHaveAttribute('aria-pressed', 'true');
   await page.locator('[data-action="delete-chapters"]').click();
   await page.locator('[data-action="confirm-chapters"]').click();
+  await expect(page.locator('[data-chapter-index]')).toHaveCount(2);
+  await expect(page.locator('[data-action="select-chapter:0"]')).toContainText('旧书店');
   await saved(page);
   await page.reload();
   await toShelf(page);

@@ -40,6 +40,8 @@ test('删除当前的书后刷新，回到书架', async ({ page }) => {
   await page.getByRole('button', { name: '书籍菜单', exact: true }).click();
   await page.locator('[data-action="delete-book"]').click();
   await page.locator('[data-action="confirm-book"]').click();
+  await expect(page.locator('.books')).toBeVisible();
+  await expect(page.locator('[data-action="book:1"]')).toHaveCount(0);
   await expect(page.locator('.save-status')).toHaveText('已保存');
   await page.reload();
   await expect(page.locator('.books')).toBeVisible();

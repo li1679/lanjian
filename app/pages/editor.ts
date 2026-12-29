@@ -309,11 +309,12 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
       return;
     }
     const bookId = needBook(state).id;
-    ctx.app.innerHTML = `<main class="app-shell editor "><header class="topbar">${ib("chevron-left", "返回目录", "chapters")}<div class="editor-tools">${toolbar("top")}</div>${ib("ellipsis", "更多工具", "editor-menu")}</header><section class="editor-scroll" ><span class="word-count"><span class="save-dot" data-state="saved" aria-hidden="true"></span><span id="word-value">${wordsOf(c)}</span> 字</span><h1 class="editor-heading" contenteditable="true" role="textbox" aria-label="章节标题">${esc(c.name)}</h1><div class="manuscript" contenteditable="true" role="textbox" aria-label="章节正文" aria-multiline="true" data-placeholder="正文"></div></section><footer class="editor-bottom">${toolbar("bottom")}</footer></main>`;
+    ctx.app.innerHTML = `<main class="app-shell editor "><header class="topbar">${ib("chevron-left", "返回目录", "chapters")}<div class="editor-tools">${toolbar("top")}</div>${ib("ellipsis", "更多工具", "editor-menu")}</header><section class="editor-scroll" ><span class="word-count"><span class="save-dot" aria-hidden="true"></span><span id="word-value">${wordsOf(c)}</span> 字</span><h1 class="editor-heading" contenteditable="true" role="textbox" aria-label="章节标题">${esc(c.name)}</h1><div class="manuscript" contenteditable="true" role="textbox" aria-label="章节正文" aria-multiline="true" data-placeholder="正文"></div></section><footer class="editor-bottom">${toolbar("bottom")}</footer></main>`;
+    // 打开章节本身会更新会话，待保存事件可能早于本页的挂载。
+    const saveStatus = $('.save-status');
     const saveDot = $<HTMLElement>('.save-dot');
-    const updateSaveDot = (event: Event) => {
-      if (event instanceof CustomEvent && ['dirty', 'saving', 'saved', 'failed'].includes(event.detail)) saveDot.dataset.state = event.detail;
-    };
+    const updateSaveDot = () => { saveDot.dataset.state = saveStatus.dataset.state; };
+    updateSaveDot();
     document.addEventListener('lanjian:save-state', updateSaveDot);
     ctx.onDispose(() => document.removeEventListener('lanjian:save-state', updateSaveDot));
     applyAppearance(ctx);

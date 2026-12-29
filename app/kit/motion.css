@@ -46,7 +46,7 @@
   min-height: var(--tap); padding: var(--sp-2) var(--sp-4); border: 1px solid var(--c-edge); border-radius: var(--r-l);
   background: var(--c-surface); color: var(--c-ink-2); font-size: var(--fs-s); box-shadow: var(--lift-shadow);
 }
-.save-status[data-failed="true"] { border-color: currentColor; color: var(--c-danger); }
+.save-status[data-state="failed"] { border-color: currentColor; color: var(--c-danger); }
 body:has(dialog[open]) :is(.shelf-dock, .reader-top, .batch-footer) { backdrop-filter: none; }
 
 :root[data-motion="auto"] .form-field:focus-within::after,

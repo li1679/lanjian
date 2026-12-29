@@ -7,13 +7,13 @@ test('select uses app sheet, cancellation preserves value and selection updates 
   await page.locator('[data-action="export-book"]').click();
   const spacing = page.locator('#export-spacing');
   await spacing.click();
-  await expect(page.getByRole('dialog', { name: '章节之间额外空行', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '章节间隔', exact: true })).toBeVisible();
   await expect(page.locator('.app-picker').getByRole('option', { name: '保持原文', exact: true })).toHaveAttribute('aria-selected', 'true');
   await page.keyboard.press('Escape');
   await expect(spacing).toHaveValue('original');
   await expect(page.locator('#sheet')).toBeVisible();
   await spacing.click();
-  await page.locator('.app-picker').getByRole('option', { name: '额外一空行', exact: true }).click();
+  await page.locator('.app-picker').getByRole('option', { name: '空一行', exact: true }).click();
   await expect(spacing).toHaveValue('1');
   await spacing.focus();
   await page.keyboard.press('Enter');

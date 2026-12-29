@@ -15,6 +15,7 @@ async function prepare(page: Page) {
 async function reading(page: Page) {
   await page.locator('[data-action="tab:read"]').click();
   await page.locator('[data-action="book:1"]').click();
+  await expect(page.locator('.reader .editor-scroll')).toBeVisible();
 }
 async function controls(page: Page) {
   await page.locator('.editor-scroll').click({ position: { x: 200, y: 300 } });

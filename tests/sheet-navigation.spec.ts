@@ -50,6 +50,7 @@ test('returning from replacement confirmation preserves search values, results a
   await page.locator('#replacement').fill('傍晚');
   await expect(page.locator('[data-action^="match-hit:"]')).toHaveCount(1);
   await page.locator('[data-action="replace"]').click();
+  await expect(page.getByRole('dialog', { name: '全书替换确认', exact: true })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#query')).toHaveValue('清晨');
   await expect(page.locator('#replacement')).toHaveValue('傍晚');

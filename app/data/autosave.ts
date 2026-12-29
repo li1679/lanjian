@@ -56,7 +56,7 @@ export async function persistState<T extends LibraryState>(initial: T): Promise<
   const report = (status: 'dirty' | 'saving' | 'saved' | 'failed', message: string) => {
     badge.hidden = status !== 'failed';
     badge.textContent = message;
-    badge.dataset.failed = String(!badge.hidden);
+    badge.dataset.state = status;
     document.dispatchEvent(new CustomEvent('lanjian:save-state', { detail: status }));
   };
   report('saving', '正在读取');
