@@ -1,30 +1,52 @@
-# 澜笺 · Lanjian
+<h1 align="center">澜笺 · Lanjian</h1>
 
-澜笺是一款离线的 Android 小说阅读与写作应用。导入 TXT 就能连续阅读，也可以新建书稿，按章写作。书库保存在设备上，无需账号。
+<p align="center">在 Android 上读 TXT，也写自己的长篇小说。离线可用，无需注册。</p>
 
-**[下载澜笺 2.2.0 APK](https://github.com/li1679/lanjian/releases/download/v2.2.0/lanjian-2.2.0-release.apk)** · [版本记录](https://github.com/li1679/lanjian/releases) · Android 9 及以上
+<p align="center">
+  <strong><a href="https://github.com/li1679/lanjian/releases/download/v2.2.0/lanjian-2.2.0-release.apk">下载澜笺 2.2.0 APK</a></strong>
+  · Android 9 及以上 · <a href="https://github.com/li1679/lanjian/issues">反馈问题</a>
+</p>
 
-已有澜笺 2.1.0 可直接覆盖安装。原「墨页」与澜笺可共存，书库彼此独立。要带回旧作品，请先在墨页导出完整备份，再到澜笺的 **设置 → 备份与恢复** 中导入。**恢复会替换澜笺当前书库。**
+![澜笺的书稿、书籍菜单和阅读界面](docs/preview.png)
 
-![澜笺的书稿、书籍操作与阅读界面](docs/preview.png)
+## 写到第五章，翻回第一章
 
-## 接着上次写
+写《潮汐来信》时，想确认开篇那座灯塔的颜色？在「阅读」里打开书稿，搜“灯塔”，点一下结果就能回到那段描写。
 
-从写作首页点 **续写** 回到上次编辑的章节。在阅读页打开其他书不会改变续写位置。长按章节可批量管理，“移到第 N 章之后”指移动前列表里的第 N 章。长书名在封面视图保留结尾，切换到列表视图可看全名。
+**阅读进度和写作位置分开保存。** 切回「写作」点 **续写**，光标还在第五章。下次点 **继续阅读**，又能从第一章那座灯塔旁接着读。
 
-阅读时点屏幕中部显示目录、进度、日夜模式和排版选项。设置中可切换纸色、动效和透明效果。
+## 把 TXT 放上书架
 
-单章的撤销和重做在本次运行内保留，重新启动不会恢复撤销记录。全书排版或替换使用书籍菜单里的独立撤销入口，离开本书前有效。
+可以直接在书架上导入 TXT，也可以从手机的文件管理器分享给澜笺。澜笺会识别常见的卷名、章名、序章和番外，自动生成目录。
 
-## 把作品带走
+- **连续阅读**：向下滚动就能读到下一章。喜欢一页页读，也可以打开「点击翻页」。
+- **调整版面**：内置宋体，字号、行距和页边距都能单独调节。阅读时的段落整理只改变显示，不改原文。
+- **切换纸色**：素白、纯白、银灰、青瓷、夜墨五种主题，也可以自己搭配纸色和字色。
 
-- **导出整本书**：写作 → 选书 → 右上角菜单 → 导出书籍。默认保留章节标题和原文间隔，输出 UTF-8。若不想额外插入书名和作者，请保持相应选项关闭。
-- **只导出一章**：在该章的编辑器打开更多工具 → 导出文档。可选择是否包含标题。
-- **保存整个书库**：设置 → 备份与恢复。备份是未加密的本地 JSON，包含书籍、正文、封面、设置和阅读/编辑位置。恢复会替换整个当前书库，并保留一个可切回的恢复点。备份格式 v2，兼容读取 v1；文件上限为 256 MiB。
+## 写作与改稿
 
-## 源码运行
+可以新建书稿，也能导入已有的 TXT 接着写。页顶显示本章字数和保存状态，正文自动保存在本机。
 
-Web 端需要 Node.js 22.12+、Rust stable 及 WebAssembly 目标。安装后在仓库根目录运行：
+- **调整章序**：长按选中章节，拖动排序，或把几章一起移到指定位置。
+- **全书替换**：给角色改名时，先看看会改动多少章、多少处，对照第一处修改前后的文字，再决定是否替换。
+- **分章撤销**：切换章节后再回来，仍能撤销和重做这一章的修改。记录在应用重启后清空。
+
+## 导出与备份
+
+**交稿或分享**：可以把单章或整本书导出为 UTF-8 编码的 TXT，自选是否包含章节标题、书名和作者。大文件分块写入，默认保留原文的章节间隔。
+
+**换手机或重装前**：在 **设置 → 备份与恢复** 中导出完整书库，把文件保存到手机以外的地方。备份包含正文、封面、设置、阅读进度和编辑位置。
+
+> **恢复备份会替换当前书库。** 备份是未加密的 JSON 文件，请妥善保管。恢复文件上限为 256 MiB。
+
+<details>
+<summary><strong>从源码运行与构建</strong></summary>
+
+澜笺使用 TypeScript 和 Capacitor 构建界面，Rust 负责文本处理与 Android 端的 SQLite 存储。
+
+### 在浏览器中预览
+
+安装 Node.js 22.12+ 和 Rust stable，在仓库根目录运行：
 
 ```sh
 rustup target add wasm32-unknown-unknown
@@ -32,11 +54,11 @@ npm ci
 npm run dev -- --host 127.0.0.1 --port 5173
 ```
 
-`npm run build` 自动编译 Rust 文本内核、做严格类型检查，在 `dist/` 生成网页。浏览器预览使用自己的 IndexedDB，不读取手机数据。
+打开 `http://127.0.0.1:5173`。浏览器使用独立的 IndexedDB 书库。`npm run build` 会编译 Rust 文本内核、检查类型，并将网页输出到 `dist/`。
 
-## 构建 Android
+### 构建 Android 安装包
 
-需要 JDK 21、Android SDK 36、NDK r28 或更新版，配置 `JAVA_HOME`、`ANDROID_HOME` 与 `ANDROID_NDK_HOME`。本次使用 NDK 28.2.13676358。另需 cargo-ndk 和四个编译目标：
+完成上面的依赖安装后，准备 JDK 21、Android SDK 36 和 NDK r28 或更新版，配置 `JAVA_HOME`、`ANDROID_HOME` 与 `ANDROID_NDK_HOME`。本项目使用 NDK 28.2.13676358 构建。
 
 ```sh
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android i686-linux-android
@@ -46,15 +68,24 @@ cd android
 ./gradlew :app:assembleDebug
 ```
 
-Windows PowerShell 使用 `.\gradlew.bat`。正式版包名为 `com.lanjian.reader`，调试版另加 `.debug` 后缀。制作用于安装的正式包时，改为 `:app:assembleRelease`。默认输出在 `android/app/build/outputs/apk/release/`。如需重新构建包含原生代码的包，必须先从项目根目录运行 `npm run android:sync`，不要只更新网页。
+Windows PowerShell 使用 `.\gradlew.bat`。每次更新原生代码或网页资源后，先从仓库根目录运行 `npm run android:sync`。
 
-签名文件路径由 `android/keystore.properties` 中的 `storeFile` 指定，相对于 `android/`；同文件另含 `storePassword`、`keyAlias`、`keyPassword`。没有本地签名配置时，Release 为未签名包。**后续更新需要使用同一份私钥**。请将签名文件和配置保存在私有备份中，不要随源码分享。
+正式版包名为 `com.lanjian.reader`，调试版另加 `.debug` 后缀。构建正式版请使用 `:app:assembleRelease`，产物位于 `android/app/build/outputs/apk/release/`。
 
-## 实现与验证
+正式签名从 `android/keystore.properties` 读取。文件包含 `storeFile`（相对 `android/` 的路径）、`storePassword`、`keyAlias` 和 `keyPassword`。未配置时生成未签名包。请妥善保管私钥和配置，后续覆盖升级需要同一份私钥。
 
-- [视觉设计与素材来源](docs/design.md)
-- [数据与渲染结构](docs/architecture.md)
-- [Android 真机检查](docs/device-checklist.md)
-- [更新记录](CHANGELOG.md)
+### 验证
 
-运行 `npx playwright install chromium` 后，`npm test -- tests/txt-stream.spec.ts tests/scale.spec.ts` 检查大文件流式输出和书库工作量；`cargo test --locked --manifest-path store/Cargo.toml` 在主机上验证实际 SQLite 读写与回滚。完整 Web 用例可通过 `npm test` 运行。
+在仓库根目录运行：
+
+```sh
+npx playwright install chromium
+npm test -- tests/txt-stream.spec.ts tests/scale.spec.ts
+cargo test --locked --manifest-path store/Cargo.toml
+```
+
+这些用例检查大文件流式导出、大书库加载以及 SQLite 读写与回滚。运行 `npm test` 可执行全部 Web 用例。
+
+[架构说明](docs/architecture.md) · [视觉设计与素材来源](docs/design.md) · [Android 真机检查](docs/device-checklist.md) · [更新记录](CHANGELOG.md)
+
+</details>
