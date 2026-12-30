@@ -2,7 +2,7 @@
 .cover {
   position: relative; display: flex; flex-direction: column; align-items: center; flex-shrink: 0;
   width: 100%; min-width: 0; aspect-ratio: 18 / 25; overflow: hidden; container-type: inline-size;
-  border-radius: 2px 4px 4px 2px; isolation: isolate;
+  border-radius: var(--cover-radius); isolation: isolate;
   background: var(--cover-bg, var(--c-surface)); color: var(--cover-ink, var(--c-ink));
   box-shadow: var(--cover-shadow); transition: scale .25s var(--spring), box-shadow .24s;
 }

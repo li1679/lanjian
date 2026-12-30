@@ -79,7 +79,8 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     window.addEventListener('resize', resize);
     const stopLongPress = onLongPress(ctx.app, '.editor-tools .icon, .editor-bottom .icon', button => {
       const label = button.getAttribute('aria-label');
-      if (label) ctx.toast(label);
+      const id = button.dataset.action?.split(':')[1] as ToolId | undefined;
+      if (id && label) ctx.tips.show(`tool-${id}`, label);
     });
     ctx.onDispose(() => {
       listeners.forEach(remove => remove());
@@ -242,7 +243,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     const kind = (raw ?? '').split(':')[0];
     const q = $<HTMLInputElement>('#query').value;
     if (!q) {
-      ctx.toast("先输入查找文本");
+      ctx.tips.show('enter-query', '先输入查找文本');
       return;
     }
     const scope = $<HTMLInputElement>('#query').dataset.scope;
@@ -263,7 +264,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
         total += count;
         pendingReplace.push({ chapter, before, after });
       }
-      if (!pendingReplace.length) { ctx.toast('没有需要替换的内容'); return; }
+      if (!pendingReplace.length) { ctx.tips.show('no-replacement', '没有需要替换的内容'); return; }
       const sample = pendingReplace[0];
       const at = sample.before.indexOf(q);
       const excerpt = (text: string, span: number) => esc(text.slice(Math.max(0, at - 20), at + Math.min(150, span) + 30));
@@ -276,7 +277,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
       if (!input.isConnected || input.value !== q) return;
     }
     if (!target?.body.includes(q)) {
-      ctx.toast("没有匹配文本，请等待搜索完成");
+      ctx.tips.show('no-match', '没有匹配文本，请等待搜索完成');
       return;
     }
     const offset = kind === 'replace-one' && hit ? hit.offset : undefined;
@@ -284,7 +285,8 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
     commitBody(nextText, target);
     helpers.afterReplace();
     await saveNow(state);
-    ctx.toast(kind === 'replace-one' ? '已替换 1 处' : '本章已替换');
+    if (kind === 'replace-one') ctx.tips.show('replace-one', '已替换 1 处');
+    else ctx.tips.show('replace-chapter', '本章已替换');
   }
   function insertChapterAfter() {
     const b = needBook(state);
@@ -613,7 +615,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
       if (arg === "copy") {
         try {
           await navigator.clipboard.writeText(needChapter(state).body);
-          ctx.toast("已复制本章正文");
+          ctx.tips.show('copy', '已复制本章正文');
         } catch {
           ctx.toast("浏览器未允许剪贴板访问");
         }
@@ -622,7 +624,8 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
       if (arg === "undo" || arg === "redo") {
         const edit = history.apply(needChapter(state), arg);
         if (!edit) {
-          ctx.toast(arg === "undo" ? "没有可撤销的操作" : "没有可重做的操作");
+          if (arg === 'undo') ctx.tips.show('no-undo', '没有可撤销的操作');
+          else ctx.tips.show('no-redo', '没有可重做的操作');
           return;
         }
         if (edit.field === 'body') writeManuscript($(".manuscript"), needChapter(state).body);
@@ -645,7 +648,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
           return;
         }
         if (next < 0) {
-          ctx.toast("已经是第一章");
+          ctx.tips.show('first-chapter', '已经是第一章');
           return;
         }
         ctx.dispose();
@@ -672,7 +675,7 @@ export function createEditorPage(ctx: Ctx, helpers: EditorHelpers): EditorModule
       pendingReplace = null;
       ctx.closeSheet();
       await saveNow(state);
-      ctx.toast('全书替换已保存');
+      ctx.tips.show('replace-book', '全书替换已保存');
     },
     export() {
       ctx.txt.openExport(needBook(state), needChapter(state));

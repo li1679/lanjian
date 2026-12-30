@@ -6,6 +6,7 @@ import { rememberWords } from '../../data/chapter-info';
 import { saveTextFile } from './files';
 import { streamText, type ExportOptions, type ParsedText, type ChapterText } from './text';
 import type { AppState } from '../../core/state';
+import type { createTips } from '../../core/tips';
 
 type Context = {
   // 组装层传的是完整的 AppState；page/book 等键由导入流程自己赋值。
@@ -13,7 +14,7 @@ type Context = {
   openSheet: (title: string, body: string) => void;
   closeSheet: () => void;
   render: () => void;
-  toast: (text: string) => void;
+  tips: ReturnType<typeof createTips>;
 };
 
 type ImportReady = Omit<ParsedText, 'chapters'> & { chapters: Chapter[] };
@@ -30,17 +31,16 @@ function startTask(label: string) {
       progress = fraction;
       if (visible) emit();
     },
-    finish(message: string, failed = false) {
+    finish(message = '', failed = false) {
       clearTimeout(timer);
       label = message;
       if (visible) emit(true, failed);
-      return visible;
     },
   };
 }
 
 export function createTxtFlows(context: Context) {
-  const { state, openSheet, closeSheet, render, toast } = context;
+  const { state, openSheet, closeSheet, render, tips } = context;
   const sheet = document.querySelector<HTMLDialogElement>('#sheet')!;
   let worker: Worker | undefined;
   let revision = 0;
@@ -201,8 +201,9 @@ export function createTxtFlows(context: Context) {
         state.page = 'home';
         state.readerControls = false;
       }
-      const message = appendTo ? '已追加 ' + parsed.chapters.length + ' 章' : '已导入并保存';
-      if (!task.finish(message)) toast(message);
+      task.finish();
+      if (appendTo) tips.show('txt-append', '已追加 ' + parsed.chapters.length + ' 章');
+      else tips.show('txt-import', '已导入并保存');
       render();
     });
     parse();
@@ -261,8 +262,9 @@ export function createTxtFlows(context: Context) {
           return;
         }
         closeSheet();
-        const message = result === 'saved' ? '已导出 TXT' : '已发起 TXT 下载';
-        if (!task.finish(message)) toast(message);
+        task.finish();
+        if (result === 'saved') tips.show('txt-export', '已导出 TXT');
+        else tips.show('txt-download', '已发起 TXT 下载');
       } catch (failure) {
         status.textContent = isNative && writing ? '目标文件可能不完整，请重新导出。' : '';
         error.textContent = '导出未完成：' + String(failure instanceof Error ? failure.message : failure);

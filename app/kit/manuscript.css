@@ -100,6 +100,7 @@ body:has(.editor) { height: var(--viewport-height); overflow: hidden; }
 .reader .manuscript { min-height: 0; font-family: var(--reader-font, inherit); text-align: justify; line-break: strict; }
 .reading-chapter { padding: var(--sp-3) 0 var(--sp-6); }
 .reading-end { padding: var(--sp-6) 0 40vh; color: var(--c-ink-2); font-size: var(--fs-s); text-align: center; }
+.reading-end:empty { padding-top: 0; }
 .reader-footer {
   display: flex; justify-content: space-between; gap: var(--sp-4);
   padding: var(--sp-2) var(--margin) var(--footer-pad);

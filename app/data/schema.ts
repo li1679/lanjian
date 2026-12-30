@@ -33,9 +33,20 @@ export type Book = {
 
 export type Group = { id: number; name: string; libraryOrder?: number };
 
+// 只给普通说明和操作反馈分配标识。错误、风险确认和撤销操作不在此列。
+const TIP_IDS = [
+  'reading-end', 'cache-note', 'local-storage', 'select-books', 'finish-managing',
+  'copy', 'first-chapter', 'no-undo', 'no-redo', 'enter-query', 'no-replacement', 'no-match',
+  'replace-one', 'replace-chapter', 'replace-book', 'txt-import', 'txt-append', 'txt-export', 'txt-download',
+  'empty-slot', 'add-slot', ...TOOL_IDS.map(id => `tool-${id}` as const), ...TOOL_IDS.map(id => `slot-${id}` as const),
+] as const;
+export type TipId = typeof TIP_IDS[number];
+export const isTipId = (id: unknown): id is TipId => TIP_IDS.some(key => key === id);
+
 export type Prefs = {
   motion?: 'auto' | 'quiet' | 'off';
   glass?: 'auto' | 'solid';
+  dismissedTips?: TipId[];  // 阅读、写作及设置页共用。旧版 prefs 没有此项时显示全部提示。
   font: number; line: number; bold: boolean;
   indent: boolean; spaces: boolean; paragraph: '不限' | 0 | 1 | 2 | 3;   // 一键排版规则
   margin: number; bottom: number;
@@ -205,6 +216,8 @@ export function normalizeLibrary(raw: any, renamedChapters?: Set<string>): Libra
     };
   });
   const prefs = { ...base.prefs, ...raw.prefs };
+  if (Array.isArray(prefs.dismissedTips)) prefs.dismissedTips = [...new Set(prefs.dismissedTips.filter(isTipId))];
+  else delete prefs.dismissedTips;
   delete (prefs as Record<string, unknown>).autoScroll;
   delete (prefs as Record<string, unknown>).punctuation;
   const readPrefs = { ...base.readPrefs, ...raw.readPrefs };
@@ -357,6 +370,7 @@ export function validateLibrary(value: unknown): asserts value is Library {
   }
   if (value.prefs.motion !== undefined) requireValue(['auto', 'quiet', 'off'].includes(value.prefs.motion), '动态效果设置无效');
   if (value.prefs.glass !== undefined) requireValue(['auto', 'solid'].includes(value.prefs.glass), '玻璃材质设置无效');
+  if (value.prefs.dismissedTips !== undefined) requireValue(Array.isArray(value.prefs.dismissedTips) && value.prefs.dismissedTips.every((id: unknown) => typeof id === 'string'), '隐藏提示设置无效');
   if (value.readPrefs.themes) for (const key of ['day', 'night']) {
     const theme = value.readPrefs.themes[key];
     requireValue(object(theme) && /^#[0-9a-fA-F]{6}$/.test(theme.paper) && /^#[0-9a-fA-F]{6}$/.test(theme.color), '日夜主题无效');

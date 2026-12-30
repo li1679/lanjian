@@ -44,6 +44,11 @@
 .empty svg { width: 34px; height: 34px; margin-bottom: var(--sp-3); }
 .empty h2 { margin-bottom: var(--sp-1); color: var(--c-ink); }
 .hint, .error { color: var(--c-ink-2); font-size: var(--fs-s); line-height: 1.75; overflow-wrap: anywhere; }
+.dismissible-tip { display: inline-flex; align-items: center; gap: var(--sp-3); max-width: 100%; }
+.dismissible-tip button {
+  flex-shrink: 0; min-height: var(--tap); padding-inline: var(--sp-1); border-radius: var(--r-s);
+  color: var(--c-action); font-weight: 500; text-decoration: underline; text-underline-offset: var(--sp-1);
+}
 .consequence { font-size: var(--fs-m); color: var(--c-ink); line-height: 1.75; overflow-wrap: anywhere; }
 .error:not(:empty) { min-height: 18px; margin-top: var(--sp-2); color: var(--c-danger); }
 .text-preview {

@@ -23,11 +23,12 @@ type ChaptersHelpers = {
 // 打开指定下标的章节，章节列表与目录跳章共用。
 export function openChapter(ctx: Ctx, arg?: string) {
   const state = ctx.state;
+  const fromList = state.page === 'chapters';
   state.chapter = Number(arg);
   if (state.page !== 'reader') state.page = 'editor';
   else if (state.book !== null) state.reading[state.book] = { chapter: state.chapter, scroll: 0 };
   ctx.closeSheet();
-  ctx.render();
+  return ctx.render(fromList ? 'chapter' : undefined);
 }
 
 export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModule {
@@ -243,18 +244,21 @@ export function createChaptersPage(ctx: Ctx, helpers: ChaptersHelpers): PageModu
     chapters() {
       state.page = "chapters";
       ctx.closeSheet();
-      ctx.render();
+      return ctx.render('chapter');
     },
     chapter(arg) {
-      openChapter(ctx, arg);
+      return openChapter(ctx, arg);
     },
-    'new-chapter'() {
+    async 'new-chapter'() {
       const b = currentBook();
       const name = "第" + (b.chapters.length + 1) + "章";
-      b.chapters.push({ id: crypto.randomUUID(), name, body: "" });
+      const id = crypto.randomUUID();
+      b.chapters.push({ id, name, body: '' });
       state.chapter = b.chapters.length - 1;
       state.page = 'editor';
-      ctx.render();
+      const update = ctx.render('chapter');
+      if (update) await update;
+      if (state.page !== 'editor' || ctx.chapter()?.id !== id) return;
       restoreSelection($('.editor-heading'), { start: 0, end: name.length, backward: false, field: 'name' }, true);
     },
     'book-menu'() {

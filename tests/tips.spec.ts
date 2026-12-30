@@ -1,0 +1,86 @@
+import { test, expect, toShelf } from './seed';
+
+test('书末提示和缓存说明可独立隐藏，设置无恢复入口，重载后仍隐藏', async ({ page }) => {
+  await page.goto('/');
+  await toShelf(page, 'read');
+  await page.locator('[data-action="book:2"]').click();
+  const end = page.getByText('已到全书末尾', { exact: true });
+  await expect(end).toBeVisible();
+  await page.locator('.reading-end').getByRole('button', { name: '不再提示' }).click();
+  await expect(end).toBeHidden();
+  await expect(page.locator('.reader.controls')).toHaveCount(0);
+  await expect(page.locator('.save-status')).toHaveText('已保存');
+  await page.reload();
+  await expect(page.locator('.reader')).toBeVisible();
+  await expect(end).toBeHidden();
+  await toShelf(page, 'me');
+  await page.locator('[data-action="cache"]').click();
+  const cache = page.getByText('仅删除临时文件，保留书籍和备份。', { exact: true });
+  await expect(cache).toBeVisible();
+  await page.getByRole('button', { name: '不再提示' }).click();
+  await expect(cache).toBeHidden();
+  await expect(page.locator('[data-action="clear-cache"]')).toBeVisible();
+  await page.locator('[data-action="close"]').click();
+  await page.locator('[data-action="backup"]').click();
+  await expect(page.locator('.file-warning')).toContainText('文件未加密');
+  await expect(page.getByRole('button', { name: '不再提示' })).toHaveCount(0);
+  await page.locator('[data-action="close"]').click();
+  const restore = page.getByText('恢复已关闭的提示', { exact: true });
+  await expect(restore).toHaveCount(0);
+  await expect(page.locator('.save-status')).toHaveText('已保存');
+  await page.reload();
+  await page.locator('[data-action="cache"]').click();
+  await expect(page.locator('[data-action="clear-cache"]')).toBeVisible();
+  await expect(cache).toBeHidden();
+  await page.locator('[data-action="close"]').click();
+  await expect(restore).toHaveCount(0);
+  await toShelf(page, 'read');
+  await page.locator('[data-action="book:2"]').click();
+  await expect(page.locator('.reader')).toBeVisible();
+  await expect(end).toBeHidden();
+});
+
+test('复制提示可隐藏，重启后复制照常工作，剪贴板失败仍提示', async ({ page }) => {
+  await page.addInitScript(() => {
+    let copied = '';
+    navigator.clipboard.writeText = async value => { copied = value; };
+    navigator.clipboard.readText = async () => copied;
+  });
+  await page.goto('/');
+  await page.locator('[data-action="book:1"]').click();
+  await page.locator('[data-action="chapter:0"]').click();
+  const copy = page.locator('[data-action="tool:copy"]');
+  const notice = page.locator('#notice.visible');
+  await copy.click();
+  await expect(notice).toContainText('已复制本章正文');
+  await notice.getByRole('button', { name: '不再提示' }).click();
+  await expect(notice).toHaveCount(0);
+  await expect(page.locator('.save-status')).toHaveText('已保存');
+  await page.reload();
+  await copy.click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain('清晨');
+  await expect(notice).toHaveCount(0);
+  await page.evaluate(() => { navigator.clipboard.writeText = async () => { throw new Error('denied'); }; });
+  await copy.click();
+  await expect(notice).toContainText('浏览器未允许剪贴板访问');
+  await expect(notice.getByRole('button')).toHaveCount(0);
+});
+
+test('查找面板内可以关闭提示，不清空输入，不关闭面板', async ({ page }) => {
+  await page.goto('/');
+  await page.locator('[data-action="book:1"]').click();
+  await page.locator('[data-action="chapter:0"]').click();
+  await page.locator('[data-action="tool:find"]').click();
+  await page.locator('#replacement').fill('薄暮');
+  const replace = page.locator('[data-action="replace"]');
+  await replace.click();
+  const message = page.locator('#sheet .sheet-notice');
+  await expect(message).toContainText('先输入查找文本');
+  await message.getByRole('button', { name: '不再提示' }).click();
+  await expect(page.locator('#replacement')).toHaveValue('薄暮');
+  await replace.click();
+  await expect(message).toHaveCount(0);
+  await page.locator('#query').fill('清晨');
+  await replace.click();
+  await expect(message).toContainText('本章已替换');
+});

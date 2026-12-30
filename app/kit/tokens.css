@@ -46,6 +46,7 @@
   --soft-shadow: 0 1px 3px #1319220a, 0 3px 10px #13192208;
   --lift-shadow: 0 8px 36px #13192212, 0 1px 2px #1319220a;
   --cover-shadow: 0 10px 14px -9px #11182142, 0 2px 3px #12181c12, 0 0 0 .5px #21273415;
+  --cover-radius: 2px 4px 4px 2px;
 
   --fs-xs: 12px;
   --fs-s: 13px;

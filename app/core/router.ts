@@ -1,5 +1,5 @@
 import { $, $maybe } from './dom';
-import { slideLens, foldCover, motionEnabled, fullMotion } from '../kit/motion';
+import { slideLens, stopPageTurn, turnPage, motionEnabled, fullMotion, type PageTurn } from '../kit/motion';
 import { revealRow } from '../kit/virtual';
 import type { Ctx } from './context';
 import { currentBookUndo, clearBookUndo } from '../features/editor/book-undo';
@@ -98,28 +98,38 @@ export function createRouter(ctx: Ctx, pages: RouterPages) {
     pages.home();
   }
 
-  function render() {
+  function render(effect?: PageTurn) {
+    stopPageTurn();
     const state = ctx.state;
     const before = last;
     if (before?.page === 'home') shelfScroll.set(before.key, scrollY);
     const lens = before && before.tab !== state.tab ? $maybe('.nav-lens')?.getBoundingClientRect().left : undefined;
-    const fromCover = before?.page === 'home' && ['chapters', 'reader', 'editor'].includes(state.page);
-    if (fromCover && fullMotion()) {
-      const cover = $maybe(`[data-book-id="${state.book}"] .cover`);
-      if (cover) foldCover(cover, true);
-    }
-    applyTheme(state.prefs);
-    doRender(before);
-    last = snapshot();
-    syncReader(state.page === 'reader' ? state.readPrefs : null);
-    if (last.page === 'home' && last.key !== before?.key) {
-      window.scrollTo(0, shelfScroll.get(last.key) ?? 0);
-      if (before?.book != null && before.page !== 'home' && fullMotion()) {
-        const cover = $maybe(`[data-book-id="${before.book}"] .cover`);
-        if (cover) foldCover(cover, false);
+    function commit() {
+      applyTheme(state.prefs);
+      doRender(before);
+      last = snapshot();
+      syncReader(state.page === 'reader' ? state.readPrefs : null);
+      if (last.page === 'home' && last.key !== before?.key) {
+        window.scrollTo(0, shelfScroll.get(last.key) ?? 0);
+        // 首次写作后新增的续写栏可能把目标封面挤到底栏下方。先归位，再取动画落点。
+        if (effect === 'book' && last.tab === 'edit' && fullMotion()) {
+          const cover = $maybe(`[data-book-id="${last.book}"] .cover`)?.getBoundingClientRect();
+          if (cover) {
+            const bottom = $maybe('.shelf-dock')?.getBoundingClientRect().top ?? innerHeight;
+            if (cover.top < 0) window.scrollBy(0, cover.top);
+            else if (cover.bottom > bottom) window.scrollBy(0, Math.min(cover.top, cover.bottom - bottom));
+          }
+        }
       }
     }
-    if (before) animate(before, last, lens);
+    // 仅显式导航使用过渡。搜索定位、重排和面板更新依然同步渲染。
+    if (effect && before && before.page !== state.page && state.book !== null) {
+      const opening = effect === 'book' ? before.page === 'home' : state.page === 'editor';
+      const update = turnPage(effect, state.book, opening, commit);
+      if (update) return update;
+    }
+    commit();
+    if (before && last) animate(before, last, lens);
   }
 
   return { render };

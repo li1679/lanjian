@@ -114,6 +114,18 @@ test('validateLibrary 能拒绝无效数据', () => {
   expect(() => validateLibrary({ ...base, prefs: { ...base.prefs, color: '#12345' } })).toThrow('颜色无效');
 });
 
+test('隐藏提示是可选偏好，旧配置默认显示，保存后只保留已知的提示标识', () => {
+  const library = seededLibrary();
+  expect(normalizeLibrary(library).prefs.dismissedTips).toBeUndefined();
+  library.prefs.dismissedTips = ['reading-end', 'copy'];
+  validateLibrary(library);
+  const rows = new Map(toRows(library).map(row => [row.id, row.value]));
+  expect(fromRows(rows).library.prefs.dismissedTips).toEqual(['reading-end', 'copy']);
+  const prefs = { ...library.prefs, dismissedTips: ['copy', 'copy', 'unknown'] };
+  expect(normalizeLibrary({ ...library, prefs }).prefs.dismissedTips).toEqual(['copy']);
+  expect(() => validateLibrary({ ...library, prefs: { ...prefs, dismissedTips: 'copy' } })).toThrow('隐藏提示');
+});
+
 test('停用音量键偏好不会进入运行时状态，其他阅读设置保持不变', () => {
   const library = seededLibrary();
   const rows = new Map(toRows(library).map(row => [row.id, row.value]));

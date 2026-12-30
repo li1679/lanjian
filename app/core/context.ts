@@ -1,7 +1,9 @@
 import type { AppState } from './state';
 import type { Book, Chapter } from '../data/schema';
 import type { SheetOptions } from '../ui/sheets';
+import type { PageTurn } from '../kit/motion';
 import type { ToastAction } from './toast';
+import type { createTips } from './tips';
 import type { createSettings } from '../ui/settings';
 import type { createTxtFlows } from '../features/txt/flows';
 import type { createBackupFlows } from '../features/backup/flows';
@@ -15,7 +17,7 @@ export interface Ctx {
   state: AppState;
   app: HTMLElement;
   sheet: HTMLDialogElement;
-  render(): void;
+  render(effect?: PageTurn): void | Promise<void>;
   dispose(): void;                  // 离开编辑或阅读之前调用
   onDispose(fn: () => void): void;  // 各模块登记自己的清理函数
   action(name: string): Promise<void>;
@@ -23,6 +25,7 @@ export interface Ctx {
   closeSheet(): void;
   backSheet(): void;
   toast(message: string, action?: ToastAction): void;
+  tips: ReturnType<typeof createTips>;
   book(): Book | undefined;
   chapter(): Chapter | undefined;
   // 跨模块的能力，由组装入口在各模块创建之后填入：

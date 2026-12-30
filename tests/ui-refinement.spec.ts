@@ -86,7 +86,9 @@ test.describe('澜笺 UI refinement', () => {
     await page.mouse.down();
     await page.waitForTimeout(600);
     await page.mouse.up();
-    await expect(page.locator('#notice')).toHaveText('撤销');
+    await expect(page.locator('#notice > span')).toHaveText('撤销');
+    await page.locator('#notice').getByRole('button', { name: '不再提示' }).click();
+    await expect(page.locator('#notice')).not.toHaveClass(/visible/);
     await expect(manuscript).toHaveText('长按前正文');
   });
 

@@ -5,6 +5,7 @@ import { book as bookOf, chapter as chapterOf } from './core/library';
 import { createRouter } from './core/router';
 import { createInitialState, type AppState } from './core/state';
 import { toast, runNoticeAction } from './core/toast';
+import { createTips } from './core/tips';
 import { persistState } from './data/autosave';
 import { releaseExcept } from './data/chapter-info';
 import { createBackupFlows } from './features/backup/flows';
@@ -33,7 +34,8 @@ const { syncPreferenceControls } = settingsModule;
 const app = $('#app');
 const sheet = $<HTMLDialogElement>('#sheet');
 const book = () => bookOf(state);
-const txtFlows = createTxtFlows({ state, openSheet, closeSheet, render: () => render(), toast });
+const tips = createTips(state.prefs);
+const txtFlows = createTxtFlows({ state, openSheet, closeSheet, render: () => render(), tips });
 const backupFlows = createBackupFlows({ state, openSheet, prepare: () => ctx.dispose() });
 const chapter = () => chapterOf(state);
 const panels = createSheets(sheet, { escape: esc, button: ib, restored() {
@@ -47,7 +49,7 @@ function backSheet() { panels.back(); }
 const ctx = createCtx({
   state, app, sheet,
   openSheet, closeSheet, backSheet,
-  toast,
+  toast, tips,
   book, chapter,
   editor: { commitBody: () => {}, locateText: () => {} },
   reader: { session: () => null },
@@ -110,8 +112,9 @@ ctx.reader = readerPage.reader;
 const directoryModule = createDirectory(ctx);
 registerActions(directoryModule);
 directoryModule.install?.();
-// 组装层自己的三个动作：关闭弹层、提示条按钮、弹层返回。
+// 全局提示与弹层动作。
 const handlers: Record<string, ActionHandler> = {
+  'dismiss-tip': tips.dismiss,
   close() {
     closeSheet();
   },

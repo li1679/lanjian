@@ -58,7 +58,7 @@ export function createMePage(ctx: Ctx): PageModule {
       $('[data-action="glass"]').setAttribute('aria-checked', String(state.prefs.glass !== 'solid'));
     },
     cache() {
-      ctx.openSheet('清理缓存', '<p class="hint">仅删除临时文件，保留书籍和备份。</p><button class="primary" data-action="clear-cache">清理缓存</button><p id="cache-result" role="status"></p>');
+      ctx.openSheet('清理缓存', `${ctx.tips.inline('cache-note', '仅删除临时文件，保留书籍和备份。')}<button class="primary" data-action="clear-cache">清理缓存</button><p id="cache-result" role="status"></p>`);
     },
     async 'clear-cache'() {
       const button = $<HTMLButtonElement>('[data-action="clear-cache"]');
@@ -72,7 +72,7 @@ export function createMePage(ctx: Ctx): PageModule {
       finally { button.disabled = false; }
     },
     about() {
-      ctx.openSheet('关于', `<div class="about">${brand}<p class="hint">仅本机存储</p></div>`);
+      ctx.openSheet('关于', `<div class="about">${brand}${ctx.tips.inline('local-storage', '仅本机存储')}</div>`);
     },
   };
 

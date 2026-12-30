@@ -77,25 +77,51 @@ export function slideLens(oldLeft?: number) {
   ], { duration: fullMotion() ? 390 : 155, easing: 'cubic-bezier(.24,.65,.3,1)' });
 }
 
-// 页面本身不参加 3D 变换，避免给大书的长列表创建整页合成层。
-export function foldCover(cover: HTMLElement, opening: boolean) {
-  if (!fullMotion()) return;
-  const bounds = cover.getBoundingClientRect();
-  if (!bounds.width || bounds.top >= innerHeight || bounds.bottom <= 0) return;
-  const ghost = overlay('fold-ghost');
-  Object.assign(ghost.style, {
-    width: bounds.width + 'px', height: bounds.height + 'px',
-    left: bounds.x + 'px', top: bounds.y + 'px',
+// 书架和书页共享真实封面。书内进出编辑器时只移动可见纸面，不复制正文和目录。
+export type PageTurn = 'book' | 'chapter';
+let cancelTurn: (() => void) | undefined;
+export function stopPageTurn() { cancelTurn?.(); }
+
+function visibleCover(bookId: number) {
+  const cover = document.querySelector<HTMLElement>(`[data-book-id="${bookId}"] .cover`);
+  if (!cover) return;
+  const box = cover.getBoundingClientRect();
+  if (box.width && box.top < innerHeight && box.bottom > 0) return cover;
+}
+
+export function turnPage(effect: PageTurn, bookId: number, opening: boolean, render: () => void) {
+  if (!fullMotion() || !document.startViewTransition) return;
+  const root = document.documentElement;
+  const book = effect === 'book';
+  let surface = book && opening ? visibleCover(bookId) : root;
+  if (!surface) return;
+  root.dataset.bookMotion = book ? (opening ? 'open' : 'close') : (opening ? 'chapter-in' : 'chapter-out');
+  if (book) surface.classList.add('book-surface');
+  const transition = document.startViewTransition(() => {
+    // skipTransition 仍会调用更新回调；更新的导航已经接管时不能再渲染旧页面。
+    if (cancelTurn !== cancel) return;
+    surface?.classList.remove('book-surface');
+    render();
+    if (!book) return;
+    surface = opening ? root : visibleCover(bookId);
+    if (!surface) transition.skipTransition();
+    else surface.classList.add('book-surface');
   });
-  ghost.append(cover.cloneNode(true));
-  const dx = (innerWidth / 2 - bounds.x - bounds.width / 2) * .36;
-  const dy = (innerHeight / 2 - bounds.y - bounds.height / 2) * .28;
-  const frames = [
-    { transform: 'perspective(700px) rotateY(0)', opacity: 1 },
-    { transform: `perspective(700px) translate(${dx}px,${dy}px) rotateY(-25deg) scale(1.12)`, opacity: .97, offset: .32 },
-    { transform: `perspective(700px) translate(${dx * 2}px,${dy * 2}px) rotateY(-84deg) scale(1.38)`, opacity: 0 },
-  ];
-  removeWhenDone(ghost, ghost.animate(frames, { direction: opening ? 'normal' : 'reverse', duration: 325, easing: easeOut }));
+  function finish() {
+    if (cancelTurn !== cancel) return;
+    surface?.classList.remove('book-surface');
+    delete root.dataset.bookMotion;
+    cancelTurn = undefined;
+  }
+  function cancel() {
+    transition.skipTransition();
+    finish();
+  }
+  cancelTurn = cancel;
+  // 封面移出视口或快速换页时 ready 会被拒绝；渲染错误仍由 updateCallbackDone 上报。
+  transition.ready.catch(() => {});
+  transition.finished.then(finish, finish);
+  return transition.updateCallbackDone;
 }
 
 // 两道带旧纸色反射的窄光面会合再退开。不复制 DOM、选区或整页快照。
@@ -145,6 +171,13 @@ function installIsland() {
   let showingSave = false;
   function display(task: TaskUpdate, save = false) {
     clearTimeout(hideTimer);
+    // 导入、导出的成功反馈由可关闭的提示条接管，只收起进度。
+    if (task.done && !task.label) {
+      island?.remove();
+      island = undefined;
+      showingSave = false;
+      return;
+    }
     const previousWidth = island?.offsetWidth;
     showingSave = save;
     if (!island) {

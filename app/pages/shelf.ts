@@ -271,7 +271,7 @@ export function createShelfPage(ctx: Ctx, helpers: ShelfHelpers): PageModule {
       state.page = 'home';
       state.readerControls = false;
       ctx.closeSheet();
-      ctx.render();
+      return ctx.render('book');
     },
     view(arg) {
       state.view = arg === 'list' ? 'list' : 'grid';
@@ -280,7 +280,7 @@ export function createShelfPage(ctx: Ctx, helpers: ShelfHelpers): PageModule {
     },
     folder(arg) {
       if (state.batch) {
-        ctx.toast('先点“完成”退出管理');
+        ctx.tips.show('finish-managing', '先点“完成”退出管理');
         return;
       }
       state.selected.clear();
@@ -305,7 +305,7 @@ export function createShelfPage(ctx: Ctx, helpers: ShelfHelpers): PageModule {
       state.chapter = state.tab === 'read' ? Math.max(0, savedIndex) : 0;
       state.page = state.tab === 'read' ? 'reader' : 'chapters';
       state.readerControls = false;
-      ctx.render();
+      return ctx.render('book');
     },
     'resume-edit'(id, index) {
       const book = state.books.find(b => b.id === Number(id));
@@ -316,7 +316,7 @@ export function createShelfPage(ctx: Ctx, helpers: ShelfHelpers): PageModule {
       state.chapterBatch = false;
       state.selectedChapters.clear();
       state.page = 'editor';
-      ctx.render();
+      return ctx.render('chapter');
     },
     'welcome-import'() { ctx.txt.openImport(); },
     'home-menu'() {
@@ -405,7 +405,7 @@ export function createShelfPage(ctx: Ctx, helpers: ShelfHelpers): PageModule {
     },
     move() {
       if (!state.selected.size) {
-        ctx.toast('先选择书籍');
+        ctx.tips.show('select-books', '先选择书籍');
         return;
       }
       ctx.openSheet(
@@ -435,7 +435,7 @@ export function createShelfPage(ctx: Ctx, helpers: ShelfHelpers): PageModule {
     },
     'delete-books'() {
       if (!state.selected.size) {
-        ctx.toast('先选择书籍');
+        ctx.tips.show('select-books', '先选择书籍');
         return;
       }
       helpers.confirmSheet(

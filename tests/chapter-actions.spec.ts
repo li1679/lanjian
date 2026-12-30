@@ -90,6 +90,27 @@ test('new chapter opens the editor with its full title selected', async ({ page 
   await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('第4章');
 });
 
+test('灵动：新建章节选中标题，首次出现续写栏时封面仍在底栏上方', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.setViewportSize({ width: 360, height: 360 });
+  await page.goto('/');
+  const book = page.locator('[data-action="book:1"]');
+  await book.click();
+  await page.locator('[data-action="new-chapter"]').click();
+  await expect(page.locator('.editor-heading')).toBeFocused();
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe('第4章');
+  await page.keyboard.insertText('第四章  春水');
+  await page.locator('[data-action="chapters"]').click();
+  await expect(page.locator('[data-action="chapter:3"] strong')).toHaveText('第四章  春水');
+  await page.locator('[data-action="home"]').click();
+  await expect(page.locator('.writing-return')).toContainText('春水');
+  await expect(page.locator('html')).not.toHaveAttribute('data-book-motion');
+  const cover = await book.locator('.cover').boundingBox();
+  const dock = await page.locator('.shelf-dock').boundingBox();
+  expect(cover!.y).toBeGreaterThanOrEqual(0);
+  expect(cover!.y + cover!.height).toBeLessThanOrEqual(dock!.y + 1);
+});
+
 test('new next chapter is inserted immediately after the current chapter', async ({ page }) => {
   await page.goto('/');
   await toShelf(page, 'read');

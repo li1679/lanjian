@@ -111,7 +111,7 @@ export function createReaderPage(ctx: Ctx): ReaderModule {
         percentLabel.textContent = progress + '%';
         slider.value = String(progress);
       }
-    }, ctx.toast, chapter => displayBody(chapter, state.readPrefs.tidy));
+    }, ctx.toast, ctx.tips.inline('reading-end', '已到全书末尾'), chapter => displayBody(chapter, state.readPrefs.tidy));
     ctx.onDispose(() => { readerSession?.destroy(); readerSession = null; });
     ctx.onDispose(stopImmersiveFooter);
     ctx.onDispose(clearDisplay);

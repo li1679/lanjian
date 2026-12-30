@@ -17,12 +17,13 @@ export function mountReader(
   saved: ReadingPosition | undefined,
   update: (position: ReadingPosition, progress: number) => void,
   notice: (message: string) => void,
+  endHint: string,
   text: (chapter: Chapter) => string = chapter => chapter.body,
 ) {
   const nodes = new Map<number, ReaderNode>();
   const end = document.createElement('p');
   end.className = 'reading-end';
-  end.textContent = '已到全书末尾';
+  end.innerHTML = endHint;
   let first = 0;
   let last = -1;
   let active = Math.max(0, Math.min(chapters.length - 1, initial));

@@ -30,7 +30,10 @@ export function createLayoutPage(ctx: Ctx): PageModule {
     ctx.app.innerHTML = `<main class="app-shell editor layout-editor"><header class="layout-header">${ib("chevron-left", "完成布局", "finish-layout")}<span>页面布局</span><button class="text-action" data-action="reset-layout">重置</button><button class="text-action" data-action="finish-layout">完成</button></header><div class="layout-top">${layoutToolbar("top")}</div><section class="layout-blank" aria-label="版面预览"><h2>${esc(chapter?.name)}</h2><p>${esc(chapter?.body.slice(0, 500))}</p></section><div class="layout-bottom">${layoutToolbar("bottom")}</div></main>`;
     const stopLongPress = onLongPress(ctx.app, '.layout-slots .icon', button => {
       const label = button.getAttribute('aria-label');
-      if (label) ctx.toast(label);
+      if (!label) return;
+      const [kind, where, index] = button.dataset.action!.split(':');
+      const tool = isSide(where) && state.toolbars[where][Number(index)];
+      ctx.tips.show(kind === 'add-slot' ? 'add-slot' : tool ? `slot-${tool}` : 'empty-slot', label);
     });
     ctx.onDispose(stopLongPress);
     if (state.activeSlot) {
